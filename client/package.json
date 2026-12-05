@@ -1,0 +1,15 @@
+{
+  "name": "@allnighter/client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@allnighter/shared": "*"
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
+  }
+}
