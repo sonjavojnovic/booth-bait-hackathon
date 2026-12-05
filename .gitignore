@@ -7,3 +7,4 @@ data/*.db-shm
 *.log
 .idea/workspace.xml
 .idea/shelf/
+.idea/
