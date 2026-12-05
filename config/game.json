@@ -1,0 +1,46 @@
+{
+  "presets": {
+    "easy": {
+      "climbSpeedStart": 0.8,
+      "climbAcceleration": 0.02,
+      "windowLitIntervalMs": 1100,
+      "burnoutMs": 2600,
+      "maxBurnouts": 5,
+      "maxRunMs": 60000,
+      "scoring": {
+        "pointsPerFloor": 10,
+        "pointsPerSecondSurvived": 2,
+        "burnoutPenalty": 15,
+        "pointsPerCorrectAnswer": 100
+      }
+    },
+    "normal": {
+      "climbSpeedStart": 1,
+      "climbAcceleration": 0.03,
+      "windowLitIntervalMs": 900,
+      "burnoutMs": 2200,
+      "maxBurnouts": 4,
+      "maxRunMs": 60000,
+      "scoring": {
+        "pointsPerFloor": 10,
+        "pointsPerSecondSurvived": 2,
+        "burnoutPenalty": 20,
+        "pointsPerCorrectAnswer": 100
+      }
+    },
+    "hard": {
+      "climbSpeedStart": 1.2,
+      "climbAcceleration": 0.045,
+      "windowLitIntervalMs": 700,
+      "burnoutMs": 1800,
+      "maxBurnouts": 3,
+      "maxRunMs": 60000,
+      "scoring": {
+        "pointsPerFloor": 10,
+        "pointsPerSecondSurvived": 2,
+        "burnoutPenalty": 25,
+        "pointsPerCorrectAnswer": 100
+      }
+    }
+  }
+}

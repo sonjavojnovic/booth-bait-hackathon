@@ -1,0 +1,33 @@
+{
+  "questionsPerRun": 3,
+  "questions": [
+    {
+      "id": "q1",
+      "text": "PLACEHOLDER: What does an Air boost do?",
+      "options": ["Option A", "Option B", "Option C"],
+      "correctIndex": 0,
+      "topic": "air"
+    },
+    {
+      "id": "q2",
+      "text": "PLACEHOLDER: How much does a JetBrains student license cost?",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctIndex": 1,
+      "topic": "student-license"
+    },
+    {
+      "id": "q3",
+      "text": "PLACEHOLDER: Which IDE feature renames a symbol everywhere?",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctIndex": 2,
+      "topic": "ide"
+    },
+    {
+      "id": "q4",
+      "text": "PLACEHOLDER: Second question about the IDE.",
+      "options": ["Option A", "Option B", "Option C"],
+      "correctIndex": 0,
+      "topic": "ide"
+    }
+  ]
+}

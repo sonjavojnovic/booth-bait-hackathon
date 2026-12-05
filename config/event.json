@@ -1,0 +1,10 @@
+{
+  "eventName": "ALL-NIGHTER",
+  "adminPin": "change-me",
+  "activePreset": "normal",
+  "tiers": {
+    "sticker": { "minScore": 0, "minCorrect": 0 },
+    "badge": { "minScore": 600, "minCorrect": 2 },
+    "plush": { "minScore": 1200, "minCorrect": 3 }
+  }
+}
