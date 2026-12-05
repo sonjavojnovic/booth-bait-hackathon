@@ -1,0 +1,27 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #0b0b1a;
+  color: #f4f4f8;
+  font-family: system-ui, sans-serif;
+}
+
+body.game {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body.game canvas {
+  image-rendering: pixelated;
+  display: block;
+}
+
+body.page main {
+  padding: 2rem;
+}
