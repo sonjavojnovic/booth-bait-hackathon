@@ -4,7 +4,7 @@ import { setupCanvas, type GameView } from './canvas';
 import { registerGameScreens } from './game';
 import { registerQuizScreens } from './quiz';
 
-export type ScreenName = 'intro' | 'game' | 'quiz' | 'results';
+export type ScreenName = 'intro' | 'game' | 'results';
 
 export interface Screen {
   /** Called when the screen is shown. `data` comes from go(name, data). */

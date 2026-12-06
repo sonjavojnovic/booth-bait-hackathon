@@ -3,43 +3,52 @@
     "easy": {
       "climbSpeedStart": 0.8,
       "climbAcceleration": 0.02,
-      "windowLitIntervalMs": 1100,
-      "burnoutMs": 2600,
-      "maxBurnouts": 5,
+      "litChanceStart": 0.25,
+      "litChancePerFloor": 0.01,
+      "litChanceMax": 0.55,
+      "windowsPerFloorMin": 4,
+      "windowsPerFloorMax": 6,
+      "maxHearts": 3,
+      "maxRevivals": 1,
       "maxRunMs": 60000,
       "scoring": {
         "pointsPerFloor": 10,
         "pointsPerSecondSurvived": 2,
-        "burnoutPenalty": 15,
-        "pointsPerCorrectAnswer": 100
+        "revivalBonus": 100
       }
     },
     "normal": {
       "climbSpeedStart": 1,
       "climbAcceleration": 0.03,
-      "windowLitIntervalMs": 900,
-      "burnoutMs": 2200,
-      "maxBurnouts": 4,
+      "litChanceStart": 0.3,
+      "litChancePerFloor": 0.01,
+      "litChanceMax": 0.6,
+      "windowsPerFloorMin": 4,
+      "windowsPerFloorMax": 6,
+      "maxHearts": 3,
+      "maxRevivals": 1,
       "maxRunMs": 60000,
       "scoring": {
         "pointsPerFloor": 10,
         "pointsPerSecondSurvived": 2,
-        "burnoutPenalty": 20,
-        "pointsPerCorrectAnswer": 100
+        "revivalBonus": 100
       }
     },
     "hard": {
       "climbSpeedStart": 1.2,
       "climbAcceleration": 0.045,
-      "windowLitIntervalMs": 700,
-      "burnoutMs": 1800,
-      "maxBurnouts": 3,
+      "litChanceStart": 0.35,
+      "litChancePerFloor": 0.01,
+      "litChanceMax": 0.7,
+      "windowsPerFloorMin": 4,
+      "windowsPerFloorMax": 6,
+      "maxHearts": 3,
+      "maxRevivals": 1,
       "maxRunMs": 60000,
       "scoring": {
         "pointsPerFloor": 10,
         "pointsPerSecondSurvived": 2,
-        "burnoutPenalty": 25,
-        "pointsPerCorrectAnswer": 100
+        "revivalBonus": 100
       }
     }
   }

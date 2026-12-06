@@ -16,14 +16,63 @@ Template:
 
 <!-- Add requests below this line. -->
 
-## Optional `boosts` in FinishRunRequest
+## Contract v2 applied (hearts + revival), authorized change - 2026-12-06
 
-- Session: S2
-- File(s): shared/src/protocol.ts (FinishRunRequest), server/src/routes/run.ts (S3)
-- What: add an optional `boosts?: number` (Air boosts given) to `FinishRunRequest`. The server
-  may store or ignore it; it must not affect the score.
-- Why: the S2 task asks to send `{clientRunId, floors, boosts, burnouts, durationMs}`. The contract
-  has `survivalMs` instead of `durationMs` (S2 uses `survivalMs`, no change needed) and no `boosts`.
-  Boosts would be a fun stat for the board ("most students saved").
-- Local workaround: the game does not send `boosts`; it passes it to the quiz screen in
-  `QuizHandoff.boosts` (client/src/game/session.ts). Low priority.
+- Session: S3 follow-up, branch `s3-contract-v2`, approved by the team.
+- File(s): shared/src/types.ts, protocol.ts, scoring.ts, config.ts (+ tests), config/game.json,
+  config/event.json (tier minCorrect only), client/src/main.ts (screen list), client/src/quiz/revival.ts (stub).
+- What:
+  - Hearts replace burnouts. `DifficultyPreset` loses windowLitIntervalMs, burnoutMs and
+    maxBurnouts, and gains litChanceStart/PerFloor/Max, windowsPerFloorMin/Max, maxHearts and
+    maxRevivals. Scoring: `pointsPerCorrectAnswer` -> `revivalBonus`; `burnoutPenalty` removed.
+  - `Run`: burnouts -> boosts, misTaps, missedWindows, heartsLost; correct -> revivalCorrect (0 | 1 | null).
+    New `RevivalOutcome`; optional `explain` on `QuestionWithAnswer` only.
+  - Quiz endpoints and types removed. New `GET /api/run/:id/revival` and
+    `POST /api/run/:id/revival/answer` (S4 implements them).
+  - `FinishRunRequest { floors, boosts, misTaps, missedWindows, durationMs }`, and `FinishRunResponse`
+    with score, tier, rank, isLeader, revivalCorrect, floors and survivalMs.
+  - Admin: `AdminRunRow.correct` -> `revivalCorrect`, `AdminStatsResponse.quizzesAnswered` -> `revivalsAnswered`.
+  - New `heartsLostIsPlausible` and `litChanceForFloor` in scoring.ts.
+- Why: concept change, no end-of-game quiz.
+- Still open from S3 above: totalPlayers in BoardSnapshot, the 'rate_limited' error code and the
+  rateLimit setting (not part of v2). The boosts request below is resolved by v2.
+
+## Add totalPlayers to BoardSnapshot
+
+- Session: S3
+- File(s): shared/src/types.ts
+- What: add `totalPlayers: number` to `BoardSnapshot` ("number of different nicknames in the current event").
+- Why: the board shows a "players today" counter; `totalRuns` counts repeat plays too.
+- Local workaround: server sends `BoardSnapshot & { totalPlayers }` (`BoardSnapshotWithPlayers` in
+  server/src/routes/board.ts); the board reads it as optional. TODO(S3) markers in both places.
+
+## Add a 'rate_limited' ApiError code
+
+- Session: S3
+- File(s): shared/src/protocol.ts
+- What: add `'rate_limited'` to the `ApiError['code']` union.
+- Why: the run/board/WS routes answer 429 when one IP sends more than the rate limit (default 300 requests in 10 s).
+- Local workaround: 429 responses use code `'bad_request'` plus a `Retry-After` header (TODO(S3) in run.ts).
+
+## Boosts in FinishRunRequest (only if we want to store them)
+
+- Session: S3
+- File(s): shared/src/protocol.ts, shared/src/types.ts
+- What: optional `boosts: number` in `FinishRunRequest` and `Run` (number of Air boosts given).
+- Why: the S3 task asked to store boosts, but the contract has no such field and the score does
+  not use it. Needed only if admin or the board should show it.
+- Local workaround: none; the server ignores unknown fields. S3 can add a `boosts` column in a new
+  migration once the contract has the field.
+
+## Rate limit setting in event.json
+
+- Session: S3
+- File(s): shared/src/config.ts, shared/src/types.ts, config/event.json (owned by S5)
+- What: add an optional `rateLimit?: { maxRequests: number; windowMs: number }` (positive integers)
+  to `EventConfig` and `eventConfigSchema`, and add
+  `"rateLimit": { "maxRequests": 300, "windowMs": 10000 }` to config/event.json.
+- Why: many students share one eduroam / carrier NAT IP, so booth staff must be able to raise the
+  per-IP limit without a code change.
+- Local workaround: server/src/routes/run.ts reads `rateLimit` straight from config/event.json
+  (`readRateLimitSettings`, TODO(S3)) because the zod schema drops unknown keys. Without the key
+  the default 300 / 10 s applies. After the change, read `appState.config.event.rateLimit` instead.

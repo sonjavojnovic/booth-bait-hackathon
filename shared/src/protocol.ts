@@ -1,5 +1,6 @@
 // HTTP and WebSocket contract between client and server.
-// FROZEN after S1: request changes in docs/CONTRACT_REQUESTS.md.
+// FROZEN: request changes in docs/CONTRACT_REQUESTS.md.
+// Contract v2 (hearts + revival), authorized change applied 2026-12-06.
 //
 // Idempotency: every POST body carries `clientRunId`. Sending the same request
 // twice must return the same result and must not create a second row.
@@ -19,8 +20,10 @@ export const ROUTES = {
   health: '/api/health',
   runStart: '/api/run/start',
   runFinish: '/api/run/:id/finish',
-  runQuiz: '/api/run/:id/quiz',
-  runAnswers: '/api/run/:id/answers',
+  /** GET: the run's one revival question (without the answer). */
+  runRevival: '/api/run/:id/revival',
+  /** POST: answer the revival question. */
+  runRevivalAnswer: '/api/run/:id/revival/answer',
   board: '/api/board',
   boardWs: '/ws/board',
   adminStats: '/api/admin/stats',
@@ -71,56 +74,57 @@ export interface StartRunResponse {
 
 // ---- POST /api/run/:id/finish ----
 
-/** Raw numbers from the client. The server checks them and computes the score itself. */
+/**
+ * The end of the run. Raw numbers from the client; the server checks them against its own
+ * clock and revival record, computes score and tier, and returns them.
+ * Only the results screen sends it, retrying until it gets an answer (idempotent).
+ */
 export interface FinishRunRequest extends IdempotentBody {
   floors: number;
-  burnouts: number;
-  survivalMs: number;
+  /** Air boosts given (lit windows tapped). */
+  boosts: number;
+  /** Taps on windows that were not lit. */
+  misTaps: number;
+  /** Lit windows that scrolled out of the frame untapped. */
+  missedWindows: number;
+  /** Active play time in ms; the revival pause is excluded. */
+  durationMs: number;
 }
 
 export interface FinishRunResponse {
-  runId: string;
-  /** Score before the quiz bonus. */
+  /** Final score (includes the revival bonus). */
   score: number;
+  tier: Tier | null;
+  /** 1-based place on the current event's board. */
+  rank: number;
+  /** rank === 1: currently tonight's top all-nighter. */
+  isLeader: boolean;
+  revivalCorrect: 0 | 1 | null;
   floors: number;
-  burnouts: number;
+  /** Active play time the server stored (durationMs). */
   survivalMs: number;
 }
 
-// ---- GET /api/run/:id/quiz ----
+// ---- GET /api/run/:id/revival ----
 
-export interface QuizResponse {
-  runId: string;
-  /** Without correct answers. */
-  questions: Question[];
+/** The run's revival question, without correctIndex or explain. Prefetch it at run start. */
+export interface RevivalQuestionResponse {
+  question: Question;
 }
 
-// ---- POST /api/run/:id/answers ----
+// ---- POST /api/run/:id/revival/answer ----
 
-export interface AnswerChoice {
-  questionId: string;
-  chosenIndex: number;
+/** One answer per run; repeating it returns the first result. */
+export interface RevivalAnswerRequest extends IdempotentBody {
+  answerIndex: number;
 }
 
-export interface SubmitAnswersRequest extends IdempotentBody {
-  answers: AnswerChoice[];
-}
-
-export interface AnswerResult {
-  questionId: string;
-  chosenIndex: number;
+export interface RevivalAnswerResponse {
+  correct: boolean;
   correctIndex: number;
-  isCorrect: boolean;
-}
-
-export interface SubmitAnswersResponse {
-  runId: string;
-  correct: number;
-  total: number;
-  results: AnswerResult[];
-  /** Final score including the quiz bonus. */
-  score: number;
-  tier: Tier | null;
+  explain?: string;
+  /** 1 when correct: play continues with one more heart. */
+  heartsGranted: 0 | 1;
 }
 
 // ---- GET /api/board ----
@@ -142,7 +146,7 @@ export interface AdminRunRow {
   nickname: string;
   score: number;
   floors: number;
-  correct: number | null;
+  revivalCorrect: 0 | 1 | null;
   tier: Tier | null;
   prizeClaimed: boolean;
   hidden: boolean;
@@ -156,7 +160,7 @@ export interface AdminStatsResponse {
   eventName: string;
   totalRuns: number;
   finishedRuns: number;
-  quizzesAnswered: number;
+  revivalsAnswered: number;
   tierCounts: Record<Tier, number>;
   prizesClaimed: Record<Tier, number>;
   /** Newest first. */

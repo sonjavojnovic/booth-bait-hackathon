@@ -1,5 +1,6 @@
 // Core domain types shared by client and server.
-// FROZEN after S1: request changes in docs/CONTRACT_REQUESTS.md.
+// FROZEN: request changes in docs/CONTRACT_REQUESTS.md.
+// Contract v2 (hearts + revival), authorized change applied 2026-12-06.
 
 export type Tier = 'sticker' | 'badge' | 'plush';
 
@@ -17,10 +18,10 @@ export const QUIZ_TOPICS: readonly QuizTopic[] = ['air', 'student-license', 'ide
 /** Points used by computeScore(). All values are >= 0. */
 export interface ScoringWeights {
   pointsPerFloor: number;
+  /** Per whole second of active play (the revival pause does not count). */
   pointsPerSecondSurvived: number;
-  /** Subtracted once per burnout. */
-  burnoutPenalty: number;
-  pointsPerCorrectAnswer: number;
+  /** Added once when the revival question was answered correctly. */
+  revivalBonus: number;
 }
 
 /** One difficulty preset from config/game.json. */
@@ -29,13 +30,24 @@ export interface DifficultyPreset {
   climbSpeedStart: number;
   /** Floors per second added every second. */
   climbAcceleration: number;
-  /** How often a new window lights up. */
-  windowLitIntervalMs: number;
-  /** A lit window that is not tapped within this time burns out. */
-  burnoutMs: number;
-  /** The run ends at this many burnouts. */
-  maxBurnouts: number;
-  /** Hard time limit of a run (the "60 seconds"). */
+  /** Chance (0..1) that a window is lit, on floor 0. See litChanceForFloor(). */
+  litChanceStart: number;
+  /** Added to the lit chance per floor climbed. */
+  litChancePerFloor: number;
+  /** The lit chance never goes above this. */
+  litChanceMax: number;
+  /** Fewest windows on one floor. */
+  windowsPerFloorMin: number;
+  /** Most windows on one floor. */
+  windowsPerFloorMax: number;
+  /**
+   * Hearts at the start. Tapping a window that is not lit costs one; a lit window that
+   * scrolls out of the frame untapped costs one. Windows have no timers.
+   */
+  maxHearts: number;
+  /** Revival questions per run (when hearts reach 0). Correct = +1 heart. */
+  maxRevivals: number;
+  /** Hard time limit of active play. Also caps maxPlausibleFloors(). */
   maxRunMs: number;
   scoring: ScoringWeights;
 }
@@ -54,9 +66,11 @@ export interface Question {
   topic: QuizTopic;
 }
 
-/** A quiz question as stored on the server. Never send this to the client. */
+/** A question as stored on the server. Never send this to the client. */
 export interface QuestionWithAnswer extends Question {
   correctIndex: number;
+  /** Short explanation shown after the player answered. Server only until then. */
+  explain?: string;
 }
 
 /** config/quiz.json */
@@ -80,6 +94,9 @@ export interface EventConfig {
   tiers: Record<Tier, TierRule>;
 }
 
+/** Result of the revival question: correct = play on with +1 heart, wrong = game over. */
+export type RevivalOutcome = 'revived' | 'over';
+
 /** One play-through. Times are milliseconds since the Unix epoch. */
 export interface Run {
   id: string;
@@ -90,12 +107,21 @@ export interface Run {
   startedAt: number;
   finishedAt: number | null;
   floors: number;
-  burnouts: number;
+  /** Air boosts given (lit windows tapped). */
+  boosts: number;
+  /** Taps on windows that were not lit. */
+  misTaps: number;
+  /** Lit windows that scrolled out of the frame untapped. */
+  missedWindows: number;
+  /** misTaps + missedWindows. */
+  heartsLost: number;
+  /** Active play time in ms (revival pause excluded). */
   survivalMs: number;
-  /** null until the quiz is answered. */
-  correct: number | null;
+  /** null until the revival question is answered (or if it never came up). */
+  revivalCorrect: 0 | 1 | null;
+  /** 0 until the run is finished. */
   score: number;
-  /** null until the quiz is answered, or if no tier was reached. */
+  /** null until the run is finished, or if no tier was reached. */
   tier: Tier | null;
   prizeClaimed: boolean;
   hidden: boolean;

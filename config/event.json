@@ -4,7 +4,7 @@
   "activePreset": "normal",
   "tiers": {
     "sticker": { "minScore": 0, "minCorrect": 0 },
-    "badge": { "minScore": 600, "minCorrect": 2 },
-    "plush": { "minScore": 1200, "minCorrect": 3 }
+    "badge": { "minScore": 600, "minCorrect": 0 },
+    "plush": { "minScore": 1200, "minCorrect": 1 }
   }
 }

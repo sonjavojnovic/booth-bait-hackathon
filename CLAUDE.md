@@ -5,7 +5,7 @@ You are a coding agent working with a small, inexperienced student team. Follow 
 ## What this project is
 
 ALL-NIGHTER is a 60-second mobile web game for a JetBrains booth at a student hackathon.
-Players scan a QR code, tap lit dorm windows to give students an "Air boost", answer a 3-question quiz and get a merch tier.
+Players scan a QR code and tap lit dorm windows to give students an "Air boost". They have 3 hearts: tapping a window that is not lit costs a heart, and a lit window that scrolls out of the frame untapped costs a heart (windows have no timers). When hearts reach 0, exactly one revival question pops up: correct = +1 heart and play continues, wrong = game over. Then a results screen with score, rank and merch tier. There is no end-of-game quiz.
 A live scoreboard (`/board`) runs on a big screen and staff manage the day in `/admin`.
 
 ## Read this first
@@ -39,16 +39,17 @@ Before you say a task is done, run `npm run build`, `npm test` and `npm run lint
 
 Each session may edit **only its own folders**. Four sessions run at the same time, so this is what stops merge conflicts.
 
-| Session           | Branch      | You may edit                                                                                                |
-| ----------------- | ----------- | ----------------------------------------------------------------------------------------------------------- |
-| S1 scaffold       | `main`      | everything (it runs first)                                                                                  |
-| S2 game           | `s2-game`   | `client/src/game/`, numeric values in `config/game.json`                                                    |
-| S3 server + board | `s3-server` | `server/src/routes/run.ts`, `board.ts`, `server/src/ws.ts`, `server/src/db.ts`, `client/src/board/`         |
-| S4 quiz           | `s4-quiz`   | `client/src/quiz/`, `server/src/routes/quiz.ts`, `config/quiz.json`                                         |
-| S5 admin          | `s5-admin`  | `client/src/admin/`, `server/src/routes/admin.ts`, `config/event.json`                                      |
-| S6 booth          | `s6-booth`  | `client/public/`, `client/src/net/`, `scripts/`, root `package.json` scripts, README "Running at the booth" |
+| Session              | Branch       | You may edit                                                                                                |
+| -------------------- | ------------ | ----------------------------------------------------------------------------------------------------------- |
+| S1 scaffold          | `main`       | everything (it runs first)                                                                                  |
+| S2 game              | `s2-game`    | `client/src/game/`, numeric values in `config/game.json`                                                    |
+| S3 server + board    | `s3-server`  | `server/src/routes/run.ts`, `board.ts`, `server/src/ws.ts`, `server/src/db.ts`, `client/src/board/`         |
+| S4 revival + results | `s4-revival` | `client/src/quiz/` (revival overlay + results screen), `server/src/routes/quiz.ts`, `config/quiz.json`      |
+| S5 admin             | `s5-admin`   | `client/src/admin/`, `server/src/routes/admin.ts`, `config/event.json`                                      |
+| S6 booth             | `s6-booth`   | `client/public/`, `client/src/net/`, `scripts/`, root `package.json` scripts, README "Running at the booth" |
 
 - `shared/` is **frozen** after S1. Do not edit it.
+- **One authorized exception, contract v2 (hearts + revival):** only the S3 follow-up session (branch `s3-contract-v2`) may change `shared/`, the config schemas, the screen list in `client/src/main.ts`, the stub `client/src/quiz/revival.ts`, and make compile-only fixes elsewhere. It is merged to `main` and tagged `contract-v2` before the S2 follow-up (`s2-hearts`), the new S4 and the S5 follow-up start. Follow-up sessions work on the branch named in their prompt.
 - If you need a change in `shared/` or in another session's folder, stop and write the request in `docs/CONTRACT_REQUESTS.md` (what, why, which file). A human applies it. Continue with a small local workaround marked `TODO`.
 - If you find a bug in someone else's folder, write it in `TODO.md` with exact steps to reproduce. Do not fix it yourself.
 - Tests go next to the code you own.
@@ -57,8 +58,10 @@ Each session may edit **only its own folders**. Four sessions run at the same ti
 
 - **The server computes the score.** Never trust numbers from the client. Use `shared/src/scoring.ts` on the server; the client may use it only to show a preview.
 - The server checks plausibility (floors reached vs. its own clock and the run seed) and rejects impossible results.
-- The quiz never sends correct answers to the client before the player answers.
-- **Weak mobile data is normal.** Every POST carries a `clientRunId` and must be idempotent: sending it twice gives the same result. Failed requests go into the retry queue in `client/src/net/api.ts`. No screen may hang forever; show "Saving..." and keep retrying.
+- The revival question never sends its correct answer to the client before the player answers. The server grades it, records one answer per run, and grants at most one extra heart per run.
+- The server checks hearts too: `misTaps + missedWindows` must be between `maxHearts` and `maxHearts + heartsGranted`, where `heartsGranted` comes from the server's own revival record, never from the client.
+- `POST /api/run/:id/finish` ends the run and returns the score. Only the results screen sends it, and it retries until it gets an answer.
+- **Weak mobile data is normal.** Every POST carries a `clientRunId` and must be idempotent: sending it twice gives the same result. Failed requests go into the retry queue in `client/src/net/api.ts`. No screen may hang forever; show "Saving..." and keep retrying. The revival question is prefetched at run start so it shows offline; if its answer can't reach the server within ~8 s, the round ends instead of hanging.
 - Players reach the server through a Cloudflare tunnel, so use the `CF-Connecting-IP` header for the client IP.
 - The only user data is a nickname. Do not collect anything else.
 
