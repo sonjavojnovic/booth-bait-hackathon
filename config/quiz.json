@@ -1,33 +1,161 @@
 {
-  "questionsPerRun": 3,
+  "questionsPerRun": 1,
   "questions": [
     {
-      "id": "q1",
-      "text": "PLACEHOLDER: What does an Air boost do?",
-      "options": ["Option A", "Option B", "Option C"],
-      "correctIndex": 0,
-      "topic": "air"
-    },
-    {
-      "id": "q2",
-      "text": "PLACEHOLDER: How much does a JetBrains student license cost?",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "id": "air-agent",
+      "topic": "air",
+      "text": "What can an AI coding agent in the IDE do?",
+      "options": [
+        "Only change the color theme",
+        "Plan and make multi-step code changes for you",
+        "Charge your laptop faster"
+      ],
       "correctIndex": 1,
-      "topic": "student-license"
+      "explain": "Agents can plan a task, edit several files and run tools, then hand the result back to you."
     },
     {
-      "id": "q3",
-      "text": "PLACEHOLDER: Which IDE feature renames a symbol everywhere?",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
-      "correctIndex": 2,
-      "topic": "ide"
+      "id": "air-review",
+      "topic": "air",
+      "text": "An AI agent changed your code. What do you do next?",
+      "options": [
+        "Push it straight to main",
+        "Delete the project",
+        "Close the laptop and hope",
+        "Review the changes before you accept them"
+      ],
+      "correctIndex": 3,
+      "explain": "Agents propose, you decide: always look at the diff before you keep it."
     },
     {
-      "id": "q4",
-      "text": "PLACEHOLDER: Second question about the IDE.",
-      "options": ["Option A", "Option B", "Option C"],
+      "id": "air-control",
+      "topic": "air",
+      "text": "Who stays in control when an AI agent works in your project?",
+      "options": ["The agent, alone", "You, the developer", "Nobody", "The Wi-Fi router"],
+      "correctIndex": 1,
+      "explain": "The developer sets the task, reviews the work and chooses what to keep."
+    },
+    {
+      "id": "air-what",
+      "topic": "air",
+      "verify": true,
+      "text": "What is JetBrains Air?",
+      "options": [
+        "A JetBrains tool for working with AI coding agents",
+        "A music player for coders",
+        "A cloud drive for photos",
+        "A new keyboard layout"
+      ],
       "correctIndex": 0,
-      "topic": "ide"
+      "explain": "Air is JetBrains' environment for running AI agents on your code, with you reviewing the result."
+    },
+    {
+      "id": "air-context",
+      "topic": "air",
+      "text": "What helps an AI agent do a good job?",
+      "options": [
+        "Typing the task in ALL CAPS",
+        "Deleting all comments first",
+        "A clear task and good context"
+      ],
+      "correctIndex": 2,
+      "explain": "Like a teammate, an agent works best with a clear goal and the right files and info."
+    },
+    {
+      "id": "lic-price",
+      "topic": "student-license",
+      "text": "How much does a JetBrains educational license cost a student?",
+      "options": ["$99 a year", "$5 a month", "Nothing, it's free", "$1 per IDE"],
+      "correctIndex": 2,
+      "explain": "Students get JetBrains IDEs free for non-commercial, educational use."
+    },
+    {
+      "id": "lic-apply",
+      "topic": "student-license",
+      "verify": true,
+      "text": "How can a student get the free JetBrains license?",
+      "options": [
+        "Win a hackathon first",
+        "Apply with a university email or other proof of student status",
+        "Mail a postcard to JetBrains"
+      ],
+      "correctIndex": 1,
+      "explain": "Apply on the JetBrains website with your school email, a student card or an official document."
+    },
+    {
+      "id": "lic-includes",
+      "topic": "student-license",
+      "verify": true,
+      "text": "What does the free student license include?",
+      "options": [
+        "A 7-day trial only",
+        "Only one IDE of your choice",
+        "Just the documentation",
+        "JetBrains IDEs like IntelliJ IDEA, PyCharm and WebStorm"
+      ],
+      "correctIndex": 3,
+      "explain": "The educational license covers the professional JetBrains IDEs, not just one."
+    },
+    {
+      "id": "lic-duration",
+      "topic": "student-license",
+      "text": "How long does a student license last?",
+      "options": [
+        "One year, and you can renew it while you study",
+        "Forever, even after you graduate",
+        "One week"
+      ],
+      "correctIndex": 0,
+      "explain": "It runs for a year and you can renew it as long as you are a student."
+    },
+    {
+      "id": "ide-search",
+      "topic": "ide",
+      "text": "Which shortcut opens Search Everywhere in JetBrains IDEs?",
+      "options": ["Ctrl+Alt+Del", "Triple Enter", "Double Shift", "Esc Esc Esc"],
+      "correctIndex": 2,
+      "explain": "Press Shift twice to find files, classes, actions and settings from one box."
+    },
+    {
+      "id": "ide-rename",
+      "topic": "ide",
+      "text": "What's the safest way to rename a function everywhere it's used?",
+      "options": [
+        "The Rename refactoring",
+        "Retype every usage by hand",
+        "Find and replace in Notepad",
+        "Rename only the file"
+      ],
+      "correctIndex": 0,
+      "explain": "Rename (Shift+F6 on Windows/Linux) updates every real usage and skips look-alikes."
+    },
+    {
+      "id": "ide-breakpoint",
+      "topic": "ide",
+      "text": "What does a breakpoint do in the debugger?",
+      "options": [
+        "Deletes the line",
+        "Pauses the program so you can inspect values",
+        "Makes the code run faster",
+        "Breaks the build on purpose"
+      ],
+      "correctIndex": 1,
+      "explain": "Execution stops at the breakpoint so you can look at variables and step through the code."
+    },
+    {
+      "id": "ide-git",
+      "topic": "ide",
+      "text": "Can you commit and push to Git from inside a JetBrains IDE?",
+      "options": ["Only on Fridays", "No, you need a website for that", "Yes, Git is built in"],
+      "correctIndex": 2,
+      "explain": "The built-in VCS tools let you diff, commit, push, pull and resolve conflicts."
+    },
+    {
+      "id": "ide-kotlin",
+      "topic": "ide",
+      "text": "Which programming language was created by JetBrains?",
+      "options": ["Python", "Java", "C#", "Kotlin"],
+      "correctIndex": 3,
+      "explain": "JetBrains created Kotlin, now widely used for Android, servers and more."
     }
   ]
 }
