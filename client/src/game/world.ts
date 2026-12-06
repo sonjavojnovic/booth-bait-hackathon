@@ -115,7 +115,7 @@ function spawnDueWindows(world: World, events: WorldEvent[]): void {
       {
         climb: world.climb,
         speed: currentSpeed(world),
-        burnoutMs: world.preset.burnoutMs,
+        burnoutMs: TUNING.legacyBurnoutMs,
         windowCount: (floor) => windowCount(world.seed, floor),
         isTaken: (r) => world.windows.has(windowKey(r.floor, r.index)),
       },
@@ -138,7 +138,7 @@ function spawnDueWindows(world: World, events: WorldEvent[]): void {
 function burnOutExpiredWindows(world: World, events: WorldEvent[]): void {
   for (const window of world.windows.values()) {
     if (window.status !== 'lit') continue;
-    const timedOut = isBurnedOut(window.litAtMs, world.timeMs, world.preset.burnoutMs);
+    const timedOut = isBurnedOut(window.litAtMs, world.timeMs, TUNING.legacyBurnoutMs);
     const scrolled = isScrolledOff(window.floor, world.climb);
     if (!timedOut && !scrolled) continue;
     window.status = 'burnt';
@@ -157,7 +157,7 @@ function pruneOldWindows(world: World): void {
 }
 
 function checkGameOver(world: World, events: WorldEvent[]): void {
-  if (world.burnouts >= world.preset.maxBurnouts) world.over = 'burnouts';
+  if (world.burnouts >= TUNING.legacyMaxBurnouts) world.over = 'burnouts';
   else if (world.timeMs >= world.preset.maxRunMs) world.over = 'time';
   if (world.over) events.push({ type: 'gameOver', reason: world.over });
 }

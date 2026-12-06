@@ -32,6 +32,11 @@ export const TUNING = {
   spawnJitter: 0.25,
   /** Never more lit windows at once than this. */
   maxLitWindows: 6,
+  // TODO(S2 hearts): contract v2 removed these from DifficultyPreset (hearts + lit chance
+  // replace burnouts). Compile-only fix: the old "normal" values, so the game plays as before.
+  legacyWindowLitIntervalMs: 900,
+  legacyBurnoutMs: 2200,
+  legacyMaxBurnouts: 4,
 } as const;
 
 export function clamp(value: number, min: number, max: number): number {
@@ -67,12 +72,12 @@ export function momentumAfterDecay(momentum: number, dtMs: number): number {
 }
 
 /** Average time between two windows lighting up at `elapsedMs` (before jitter). */
-export function spawnIntervalMs(preset: DifficultyPreset, elapsedMs: number): number {
+export function spawnIntervalMs(_preset: DifficultyPreset, elapsedMs: number): number {
   const factor = Math.max(
     TUNING.minSpawnIntervalFactor,
     1 - TUNING.spawnSpeedupPerSec * (elapsedMs / 1000),
   );
-  return preset.windowLitIntervalMs * factor;
+  return TUNING.legacyWindowLitIntervalMs * factor;
 }
 
 /** Spawn interval with seeded jitter. Uses exactly one rng() call. */
@@ -131,5 +136,8 @@ export interface RunNumbers {
 
 /** Score before the quiz, for display only. The server computes the real score. */
 export function scorePreview(run: RunNumbers, preset: DifficultyPreset): number {
-  return computeScore({ ...run, correct: null }, preset);
+  return computeScore(
+    { floors: run.floors, survivalMs: run.survivalMs, revivalCorrect: null },
+    preset,
+  );
 }

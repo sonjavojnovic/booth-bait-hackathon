@@ -18,7 +18,7 @@ import {
   windowRect,
   type Rect,
 } from './layout';
-import { remainingFraction } from './logic';
+import { remainingFraction, TUNING } from './logic';
 import { mixColor, PALETTE } from './palette';
 import { drawMoon, drawSky, drawSkyline, drawStars, skyColors } from './scenery';
 import {
@@ -181,7 +181,7 @@ function drawStudent(
 }
 
 function drawLitWindow(ctx: CanvasRenderingContext2D, r: Rect, w: LitWindow, world: World): void {
-  const left = remainingFraction(w.litAtMs, world.timeMs, world.preset.burnoutMs);
+  const left = remainingFraction(w.litAtMs, world.timeMs, TUNING.legacyBurnoutMs);
   // Yellow -> orange -> red as time runs out, blinking at the very end.
   const color =
     left > 0.5
@@ -260,7 +260,7 @@ function drawHud(ctx: CanvasRenderingContext2D, world: World): void {
     color: urgent ? PALETTE.accent : PALETTE.text,
   });
 
-  const max = world.preset.maxBurnouts;
+  const max = TUNING.legacyMaxBurnouts;
   const left = max - world.burnouts;
   for (let i = 0; i < max; i++) {
     const x = GAME_WIDTH - 4 - (max - i) * 9;

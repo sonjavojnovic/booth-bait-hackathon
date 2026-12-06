@@ -16,15 +16,18 @@ import {
 const preset: DifficultyPreset = {
   climbSpeedStart: 1,
   climbAcceleration: 0.03,
-  windowLitIntervalMs: 900,
-  burnoutMs: 2200,
-  maxBurnouts: 4,
+  litChanceStart: 0.3,
+  litChancePerFloor: 0.01,
+  litChanceMax: 0.6,
+  windowsPerFloorMin: 4,
+  windowsPerFloorMax: 6,
+  maxHearts: 3,
+  maxRevivals: 1,
   maxRunMs: 60000,
   scoring: {
     pointsPerFloor: 10,
     pointsPerSecondSurvived: 2,
-    burnoutPenalty: 20,
-    pointsPerCorrectAnswer: 100,
+    revivalBonus: 100,
   },
 };
 
@@ -98,7 +101,7 @@ describe('world', () => {
     const world = createWorld(3, preset);
     untilFirstLit(world);
     const first = litWindows(world)[0]!;
-    runFor(world, preset.burnoutMs + 50);
+    runFor(world, TUNING.legacyBurnoutMs + 50);
     expect(world.windows.get(first.key)?.status).toBe('burnt');
     expect(world.burnouts).toBeGreaterThanOrEqual(1);
   });
@@ -107,7 +110,7 @@ describe('world', () => {
     const world = createWorld(3, preset);
     const events = runFor(world, 60_000);
     expect(world.over).toBe('burnouts');
-    expect(world.burnouts).toBe(preset.maxBurnouts);
+    expect(world.burnouts).toBe(TUNING.legacyMaxBurnouts);
     expect(events.at(-1)).toEqual({ type: 'gameOver', reason: 'burnouts' });
   });
 

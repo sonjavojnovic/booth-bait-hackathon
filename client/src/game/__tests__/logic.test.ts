@@ -21,15 +21,18 @@ import {
 const preset: DifficultyPreset = {
   climbSpeedStart: 1,
   climbAcceleration: 0.03,
-  windowLitIntervalMs: 900,
-  burnoutMs: 2200,
-  maxBurnouts: 4,
+  litChanceStart: 0.3,
+  litChancePerFloor: 0.01,
+  litChanceMax: 0.6,
+  windowsPerFloorMin: 4,
+  windowsPerFloorMax: 6,
+  maxHearts: 3,
+  maxRevivals: 1,
   maxRunMs: 60000,
   scoring: {
     pointsPerFloor: 10,
     pointsPerSecondSurvived: 2,
-    burnoutPenalty: 20,
-    pointsPerCorrectAnswer: 100,
+    revivalBonus: 100,
   },
 };
 
@@ -135,7 +138,7 @@ describe('spawn picking', () => {
 
 describe('score preview', () => {
   it('matches the shared scoring rules without quiz points', () => {
-    // 20 floors * 10 + 30 s * 2 - 1 burnout * 20 = 240
-    expect(scorePreview({ floors: 20, burnouts: 1, survivalMs: 30_500 }, preset)).toBe(240);
+    // 20 floors * 10 + 30 s * 2 = 260 (contract v2: no burnout penalty)
+    expect(scorePreview({ floors: 20, burnouts: 1, survivalMs: 30_500 }, preset)).toBe(260);
   });
 });

@@ -1,6 +1,7 @@
 // The 'game' screen: wires the world, loop, input, effects, sound and renderer together.
 // On game over it freezes for 1.5 s, sends POST /api/run/:id/finish and goes to the quiz.
 
+import type { FinishRunRequest } from '@allnighter/shared';
 import type { ScreenContext, Screen } from '../main';
 import { GAME_HEIGHT, GAME_WIDTH } from '../canvas';
 import { playSound } from './audio';
@@ -64,7 +65,7 @@ export function createGameScreen({ router, view }: ScreenContext): Screen {
     }
     run.overMs += dtMs;
     const frozenLongEnough = run.overMs >= GAME_OVER_FREEZE_MS;
-    if (frozenLongEnough && run.finishDone && run.handoff) router.go('quiz', run.handoff);
+    if (frozenLongEnough && run.finishDone && run.handoff) router.go('results', run.handoff);
   }
 
   function render(): void {
@@ -149,7 +150,17 @@ function handleEvent(run: RunState, event: WorldEvent): void {
 
 /** Sends the result right away (in parallel with the freeze), never blocks the quiz. */
 function sendFinish(run: RunState): void {
-  const summary = { clientRunId: run.start.clientRunId, ...runNumbers(run.world) };
+  // TODO(S2 hearts): compile-only mapping to the contract v2 body; burnouts stand in for
+  // missed windows until the game has hearts.
+  const numbers = runNumbers(run.world);
+  const summary: FinishRunRequest = {
+    clientRunId: run.start.clientRunId,
+    floors: numbers.floors,
+    boosts: run.world.boosts,
+    misTaps: 0,
+    missedWindows: numbers.burnouts,
+    durationMs: numbers.survivalMs,
+  };
   const handoff: QuizHandoff = {
     runId: run.start.runId,
     clientRunId: run.start.clientRunId,

@@ -16,13 +16,13 @@ import {
   type HealthResponse,
   type HideRunRequest,
   type HideRunResponse,
-  type QuizResponse,
   type ResetRequest,
   type ResetResponse,
+  type RevivalAnswerRequest,
+  type RevivalAnswerResponse,
+  type RevivalQuestionResponse,
   type StartRunRequest,
   type StartRunResponse,
-  type SubmitAnswersRequest,
-  type SubmitAnswersResponse,
   type UpdateSettingsRequest,
   type UpdateSettingsResponse,
 } from '@allnighter/shared';
@@ -73,9 +73,10 @@ export const api = {
   startRun: (body: StartRunRequest) => request<StartRunResponse>('POST', ROUTES.runStart, body),
   finishRun: (runId: string, body: FinishRunRequest) =>
     request<FinishRunResponse>('POST', withId(ROUTES.runFinish, runId), body),
-  getQuiz: (runId: string) => request<QuizResponse>('GET', withId(ROUTES.runQuiz, runId)),
-  submitAnswers: (runId: string, body: SubmitAnswersRequest) =>
-    request<SubmitAnswersResponse>('POST', withId(ROUTES.runAnswers, runId), body),
+  getRevival: (runId: string) =>
+    request<RevivalQuestionResponse>('GET', withId(ROUTES.runRevival, runId)),
+  answerRevival: (runId: string, body: RevivalAnswerRequest) =>
+    request<RevivalAnswerResponse>('POST', withId(ROUTES.runRevivalAnswer, runId), body),
 
   getBoard: () => request<BoardResponse>('GET', ROUTES.board),
 
