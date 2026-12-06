@@ -97,6 +97,8 @@ export interface ResultsView {
   rank: string;
   card: TierCard;
   shortCode: string;
+  /** Last line on the screen. There is no Play again: each player gets one run per event. */
+  closing: string;
 }
 
 /** 42_350 -> "42.3 s" */
@@ -121,8 +123,15 @@ export function shortCode(runId: string): string {
 const TIER_TITLES: Record<Tier, string> = { sticker: 'Sticker', badge: 'Badge', plush: 'Plush' };
 
 export function tierCard(tier: Tier | null): TierCard {
-  if (!tier) return { className: 'none', title: 'No prize yet', label: 'Play again to win merch' };
+  if (!tier)
+    return { className: 'none', title: 'No prize this time', label: 'Thanks for playing!' };
   return { className: tier, title: TIER_TITLES[tier], label: 'You won a' };
+}
+
+export function closingLine(tier: Tier | null): string {
+  return tier
+    ? 'Thanks for playing! Show this screen at the booth to collect your prize.'
+    : 'Thanks for playing! Come say hi at the booth.';
 }
 
 export function buildResultsView(runId: string, result: FinishRunResponse): ResultsView {
@@ -135,5 +144,38 @@ export function buildResultsView(runId: string, result: FinishRunResponse): Resu
     rank: `#${result.rank}`,
     card: tierCard(result.tier),
     shortCode: shortCode(runId),
+    closing: closingLine(result.tier),
   };
+}
+
+// ---- The whole screen for one state ----
+
+/**
+ * Everything the results screen draws, for each state. It has no actions on purpose:
+ * one run per person, so there is no Play again and nothing leads back to the intro.
+ */
+export type ResultsModel =
+  | { kind: 'saving'; title: string; status: string }
+  | { kind: 'shown'; view: ResultsView }
+  | { kind: 'problem'; title: string; message: string; shortCode: string };
+
+const PROBLEM_MESSAGES: Record<'rejected' | 'lost', string> = {
+  rejected: 'That run looked off. Please talk to the booth staff.',
+  lost: "We couldn't save that run. Please talk to the booth staff.",
+};
+
+export function resultsModel(state: ResultsState, runId: string): ResultsModel {
+  switch (state.kind) {
+    case 'saving':
+      return { kind: 'saving', title: 'Run over!', status: savingMessage(state.failures) };
+    case 'shown':
+      return { kind: 'shown', view: buildResultsView(runId, state.result) };
+    default:
+      return {
+        kind: 'problem',
+        title: 'Hmm...',
+        message: PROBLEM_MESSAGES[state.kind],
+        shortCode: shortCode(runId),
+      };
+  }
 }
