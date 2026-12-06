@@ -1,9 +1,18 @@
-// Owner: S4 quiz. Registers the 'quiz' and 'results' screens.
+// Owner: S4 revival + results. Registers the 'results' screen.
+// The revival overlay is not a screen: the game calls showRevival() from ./revival.
 
 import type { ScreenContext } from '../main';
-import { createPlaceholderScreen } from '../placeholder';
+import { prefetchRevival, showRevival } from './revival';
+import { createResultsScreen } from './resultsScreen';
 
-export function registerQuizScreens({ router, view }: ScreenContext): void {
-  // TODO(S4 quiz): replace the placeholders with the real quiz and results screens.
-  router.register('results', createPlaceholderScreen(view, router, 'RESULTS', 'intro'));
+export function registerQuizScreens(context: ScreenContext): void {
+  context.router.register('results', createResultsScreen(context));
+
+  // DEV ONLY: try the overlay from the browser console without losing all hearts:
+  //   allnighterRevival.prefetch('<runId>'); await allnighterRevival.show('<runId>')
+  if (import.meta.env.DEV) {
+    Object.assign(window, {
+      allnighterRevival: { prefetch: prefetchRevival, show: showRevival },
+    });
+  }
 }

@@ -76,3 +76,23 @@ Template:
 - Local workaround: server/src/routes/run.ts reads `rateLimit` straight from config/event.json
   (`readRateLimitSettings`, TODO(S3)) because the zod schema drops unknown keys. Without the key
   the default 300 / 10 s applies. After the change, read `appState.config.event.rateLimit` instead.
+
+## Enabled quiz topics in admin settings
+
+- Session: S4 (revival)
+- File(s): shared/src/protocol.ts (`AdminSettings`), server/src/routes/admin.ts (S5), client/src/admin/ (S5)
+- What: add `quizTopics: QuizTopic[]` to `AdminSettings` / `UpdateSettingsRequest`. S5 stores it in the
+  `settings` table under key `quizTopics` as a JSON array, e.g. `["ide","air"]`.
+- Why: the revival question should come only from topics staff enabled in /admin.
+- Local workaround: `server/src/routes/quiz.ts` already reads the `quizTopics` settings key if it
+  exists (unknown topics ignored; missing, empty or invalid = all topics). TODO(S5) marker there.
+
+## Show the run short code in /admin
+
+- Session: S4 (revival + results)
+- File(s): client/src/admin/ (S5)
+- What: show each run's short code (first 6 letters/digits of the run id, upper case, e.g.
+  `4644C5` for `4644c540-dafe-...`) in the runs list, and let staff filter by it.
+- Why: the results screen shows this code under "Show this screen at the booth" so staff can find
+  the run and press claim-prize.
+- Local workaround: none needed on the results side (`shortCode()` in client/src/quiz/resultsState.ts).
