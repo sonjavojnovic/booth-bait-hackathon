@@ -105,10 +105,15 @@ export function createStoryIntro(): StoryIntro {
   let root: HTMLDivElement | null = null;
   let session: StorySession | null = null;
   let form: SignupForm | null = null;
+  let formEl: HTMLElement | null = null;
+  /** The previous panel while it fades out. */
+  let leavingForm: SignupForm | null = null;
+  /** The panel fade-out timer: only cleared on unmount (never by a phase or dialogue). */
+  const formTimers = new Set<number>();
   let resolveHandoff: (() => void) | null = null;
   /** Timers of the current phase: cleared when the phase changes. */
   const phaseTimers = new Set<number>();
-  /** Timers that outlive a phase (panel fade, dialogue cross-fade): cleared on unmount. */
+  /** The dialogue cross-fade timer: outlives a phase change, cleared on unmount. */
   const otherTimers = new Set<number>();
   let lastDialogueAt = 0;
 
@@ -177,23 +182,36 @@ export function createStoryIntro(): StoryIntro {
 
     function openForm(state: StoryState): void {
       closeForm(0);
+      leavingForm?.remove(); // A quick 409 can arrive while the last panel still fades out.
+      leavingForm = null;
       form = showSignupForm(deps.formValues(), (input) => story.submit(input));
-      const button = document.querySelector<HTMLButtonElement>('form.an-form button[type=submit]');
+      // showSignupForm appends its <form> to <body>: it is the last element there now.
+      formEl = document.body.lastElementChild as HTMLElement | null;
+      const button = formEl?.querySelector<HTMLButtonElement>('button[type=submit]');
       if (button) button.textContent = SUBMIT_LABEL;
       if (state.notice) form.showNotice(state.notice);
     }
 
     function closeForm(fadeMs: number): void {
       const current = form;
+      const el = formEl;
       form = null;
+      formEl = null;
       if (!current) return;
-      const el = document.querySelector<HTMLFormElement>('form.an-form');
       if (fadeMs <= 0 || !el) {
         current.remove();
         return;
       }
       el.classList.add('story-leaving');
-      later(fadeMs, () => current.remove(), otherTimers);
+      leavingForm = current;
+      later(
+        fadeMs,
+        () => {
+          current.remove();
+          if (leavingForm === current) leavingForm = null;
+        },
+        formTimers,
+      );
     }
 
     // ---- Dialogue ----
@@ -329,10 +347,14 @@ export function createStoryIntro(): StoryIntro {
   function unmount(fadeMs = 0): void {
     clearTimers(phaseTimers);
     clearTimers(otherTimers);
+    clearTimers(formTimers);
     session?.dispose();
     session = null;
     form?.remove();
     form = null;
+    formEl = null;
+    leavingForm?.remove();
+    leavingForm = null;
     resolveHandoff = null;
     document.body.classList.remove('story-intro');
     const overlay = root;

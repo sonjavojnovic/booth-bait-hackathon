@@ -463,12 +463,13 @@ function drawStartHint(ctx: CanvasRenderingContext2D, world: World, clockMs: num
   if (alpha <= 0) return;
   const below = windowRect(1, 4, 0, 0).y;
   const above = windowRect(1, 5, 0, 0);
+  // Lit windows have a 2 px frame: the box (7 px) must fit the 10 px left between frames.
   const textY = Math.round((above.y + above.h + below) / 2 - 2);
   const half = Math.ceil(textWidth(START_HINT) / 2) + 3;
   const cx = GAME_WIDTH / 2;
   ctx.globalAlpha = alpha;
   ctx.fillStyle = PALETTE.hudBg;
-  ctx.fillRect(cx - half, textY - 2, half * 2, 9);
+  ctx.fillRect(cx - half, textY - 1, half * 2, 7);
   drawText(ctx, START_HINT, cx, textY, { color: PALETTE.windowLit, align: 'center' });
   ctx.globalAlpha = 1;
 }
