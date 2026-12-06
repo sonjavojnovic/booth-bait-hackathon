@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fastifyWebsocket from '@fastify/websocket';
@@ -18,6 +18,9 @@ import wsRoutes from '../ws';
 import boardRoutes, { type BoardSnapshotWithPlayers } from './board';
 import runRoutes, {
   apiRateLimiter,
+  DEFAULT_RATE_LIMIT,
+  parseRateLimitSettings,
+  readRateLimitSettings,
   implausibleReason,
   isRudeNickname,
   parseStartBody,
@@ -292,8 +295,31 @@ describe('rate limiting', () => {
     expect(limiter.hit('a')).toBe(0);
   });
 
+  it('defaults to at least 300 requests per 10 s', () => {
+    expect(DEFAULT_RATE_LIMIT.maxRequests).toBeGreaterThanOrEqual(300);
+    expect(DEFAULT_RATE_LIMIT.windowMs).toBe(10_000);
+  });
+
+  it('reads rateLimit from event.json and falls back to the default', () => {
+    writeFileSync(
+      join(dir, 'event.json'),
+      JSON.stringify({ rateLimit: { maxRequests: 500, windowMs: 5000 } }),
+    );
+    expect(readRateLimitSettings(dir)).toEqual({ maxRequests: 500, windowMs: 5000 });
+    writeFileSync(join(dir, 'event.json'), JSON.stringify({ eventName: 'x' }));
+    expect(readRateLimitSettings(dir)).toEqual(DEFAULT_RATE_LIMIT);
+    expect(readRateLimitSettings(join(dir, 'missing'))).toEqual(DEFAULT_RATE_LIMIT);
+    expect(parseRateLimitSettings({ maxRequests: -1, windowMs: 'soon' })).toEqual(
+      DEFAULT_RATE_LIMIT,
+    );
+  });
+
+  it('uses the configured limit (real config/event.json)', () => {
+    expect(apiRateLimiter.max).toBe(readRateLimitSettings().maxRequests);
+  });
+
   it('answers 429 per CF-Connecting-IP, not per socket IP', async () => {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < apiRateLimiter.max; i++) {
       const r = await app.inject({
         method: 'GET',
         url: '/api/board',

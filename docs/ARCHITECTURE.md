@@ -123,7 +123,10 @@ Files: `server/src/routes/run.ts`, `server/src/routes/board.ts`, `server/src/ws.
   `docs/CONTRACT_REQUESTS.md`).
 - `WS /ws/board` sends a snapshot on connect, then a new snapshot (debounced 250 ms) after every
   `notifyBoard()`. Ping every 15 s; sockets that miss a pong are dropped.
-- Rate limit: 30 requests / 10 s per client IP (`CF-Connecting-IP`) on these routes, 429 after that.
+- Rate limit per client IP (`CF-Connecting-IP`) on these routes, 429 after that. Default 300
+  requests / 10 s, because a whole eduroam network can share one IP. Set it in `config/event.json`
+  with `"rateLimit": { "maxRequests": 300, "windowMs": 10000 }` (restart the server after a change);
+  a missing or invalid value uses the default. The server logs the active limit at start.
 
 Functions for other sessions (all in `server/src/db.ts`):
 

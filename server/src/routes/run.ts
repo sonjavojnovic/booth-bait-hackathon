@@ -1,6 +1,8 @@
 // Owner: S3 server + board. POST /api/run/start and POST /api/run/:id/finish.
 
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import {
   computeScore,
@@ -24,11 +26,14 @@ import {
   type Db,
   type RunRow,
 } from '../db';
+import { paths } from '../paths';
 
 export interface RunRoutesOptions {
   db?: Db;
   /** Server clock; tests pass a fake one. */
   now?: () => number;
+  /** Overrides the rate limit from config/event.json (tests). */
+  rateLimit?: RateLimitSettings;
 }
 
 // ---- Errors ----
@@ -53,10 +58,17 @@ export class RateLimiter {
   private readonly windows = new Map<string, { start: number; count: number }>();
 
   constructor(
-    readonly max: number,
-    readonly windowMs: number,
+    public max: number,
+    public windowMs: number,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** Changes the limit and forgets all counts. */
+  configure(settings: RateLimitSettings): void {
+    this.max = settings.maxRequests;
+    this.windowMs = settings.windowMs;
+    this.reset();
+  }
 
   /** Counts one request. Returns 0 if allowed, otherwise ms until the window resets. */
   hit(key: string): number {
@@ -84,8 +96,52 @@ export class RateLimiter {
   }
 }
 
-/** One limiter shared by the run, board and WS routes: 30 requests per 10 s per client IP. */
-export const apiRateLimiter = new RateLimiter(30, 10_000);
+export interface RateLimitSettings {
+  /** Requests allowed per client IP in one window. */
+  maxRequests: number;
+  windowMs: number;
+}
+
+/**
+ * Generous on purpose: a whole eduroam network or carrier NAT can share one IP. A player makes
+ * only a handful of requests per run, so 300 / 10 s still stops one stuck phone flooding us.
+ */
+export const DEFAULT_RATE_LIMIT: RateLimitSettings = { maxRequests: 300, windowMs: 10_000 };
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+/** Checks an optional `rateLimit` value from config; anything missing or invalid uses the default. */
+export function parseRateLimitSettings(value: unknown): RateLimitSettings {
+  const raw = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+  return {
+    maxRequests: isPositiveInteger(raw.maxRequests)
+      ? raw.maxRequests
+      : DEFAULT_RATE_LIMIT.maxRequests,
+    windowMs: isPositiveInteger(raw.windowMs) ? raw.windowMs : DEFAULT_RATE_LIMIT.windowMs,
+  };
+}
+
+/**
+ * Reads `rateLimit: { maxRequests, windowMs }` from config/event.json.
+ * TODO(S3): the shared zod schema drops this key, so it is read here directly until the
+ * contract request in docs/CONTRACT_REQUESTS.md is applied; then use appState.config.event.
+ */
+export function readRateLimitSettings(configDir: string = paths.config): RateLimitSettings {
+  try {
+    const event: unknown = JSON.parse(readFileSync(join(configDir, 'event.json'), 'utf8'));
+    return parseRateLimitSettings((event as { rateLimit?: unknown } | null)?.rateLimit);
+  } catch {
+    return { ...DEFAULT_RATE_LIMIT };
+  }
+}
+
+/** One limiter shared by the run, board and WS routes, per client IP. Set up by runRoutes. */
+export const apiRateLimiter = new RateLimiter(
+  DEFAULT_RATE_LIMIT.maxRequests,
+  DEFAULT_RATE_LIMIT.windowMs,
+);
 
 /** Fastify onRequest hook that applies apiRateLimiter. Add it to a plugin with addHook. */
 export async function rateLimitHook(request: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -227,6 +283,9 @@ const runRoutes: FastifyPluginAsync<RunRoutesOptions> = async (app, options) => 
   const db = (): Db => options.db ?? getDb();
   const now = options.now ?? Date.now;
 
+  const limit = options.rateLimit ?? readRateLimitSettings();
+  apiRateLimiter.configure(limit);
+  app.log.info({ rateLimit: limit }, 'rate limit per client IP');
   app.addHook('onRequest', rateLimitHook);
 
   app.post(ROUTES.runStart, async (request, reply) => {

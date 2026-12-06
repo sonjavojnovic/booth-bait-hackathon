@@ -30,7 +30,7 @@ Template:
 - Session: S3
 - File(s): shared/src/protocol.ts
 - What: add `'rate_limited'` to the `ApiError['code']` union.
-- Why: the run/board/WS routes answer 429 when one IP sends more than 30 requests in 10 s.
+- Why: the run/board/WS routes answer 429 when one IP sends more than the rate limit (default 300 requests in 10 s).
 - Local workaround: 429 responses use code `'bad_request'` plus a `Retry-After` header (TODO(S3) in run.ts).
 
 ## Boosts in FinishRunRequest (only if we want to store them)
@@ -42,3 +42,16 @@ Template:
   not use it. Needed only if admin or the board should show it.
 - Local workaround: none; the server ignores unknown fields. S3 can add a `boosts` column in a new
   migration once the contract has the field.
+
+## Rate limit setting in event.json
+
+- Session: S3
+- File(s): shared/src/config.ts, shared/src/types.ts, config/event.json (owned by S5)
+- What: add an optional `rateLimit?: { maxRequests: number; windowMs: number }` (positive integers)
+  to `EventConfig` and `eventConfigSchema`, and add
+  `"rateLimit": { "maxRequests": 300, "windowMs": 10000 }` to config/event.json.
+- Why: many students share one eduroam / carrier NAT IP, so booth staff must be able to raise the
+  per-IP limit without a code change.
+- Local workaround: server/src/routes/run.ts reads `rateLimit` straight from config/event.json
+  (`readRateLimitSettings`, TODO(S3)) because the zod schema drops unknown keys. Without the key
+  the default 300 / 10 s applies. After the change, read `appState.config.event.rateLimit` instead.
