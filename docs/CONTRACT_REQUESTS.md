@@ -15,3 +15,15 @@ Template:
 ```
 
 <!-- Add requests below this line. -->
+
+## Optional `boosts` in FinishRunRequest
+
+- Session: S2
+- File(s): shared/src/protocol.ts (FinishRunRequest), server/src/routes/run.ts (S3)
+- What: add an optional `boosts?: number` (Air boosts given) to `FinishRunRequest`. The server
+  may store or ignore it; it must not affect the score.
+- Why: the S2 task asks to send `{clientRunId, floors, boosts, burnouts, durationMs}`. The contract
+  has `survivalMs` instead of `durationMs` (S2 uses `survivalMs`, no change needed) and no `boosts`.
+  Boosts would be a fun stat for the board ("most students saved").
+- Local workaround: the game does not send `boosts`; it passes it to the quiz screen in
+  `QuizHandoff.boosts` (client/src/game/session.ts). Low priority.
