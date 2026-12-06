@@ -1,0 +1,311 @@
+/* Admin page: mobile first, big touch targets. */
+
+body.page main#app {
+  padding: 0.75rem;
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.card {
+  background: #16162e;
+  border: 1px solid #2a2a4a;
+  border-radius: 12px;
+  padding: 1rem;
+}
+
+.card h1,
+.card h2 {
+  margin: 0 0 0.75rem;
+}
+
+.card h2 {
+  font-size: 1.1rem;
+  color: #b8b8ff;
+}
+
+.card p {
+  margin: 0.4rem 0;
+}
+
+a {
+  color: #8fd3ff;
+  word-break: break-all;
+}
+
+input[type='text'],
+input[type='password'],
+input[type='search'],
+input[type='number'] {
+  font: inherit;
+  font-size: 1rem;
+  padding: 0.6rem;
+  border-radius: 8px;
+  border: 1px solid #3a3a60;
+  background: #0b0b1a;
+  color: inherit;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0.25rem 0 0.75rem;
+}
+
+input[type='number'] {
+  width: 7rem;
+}
+
+label {
+  display: block;
+}
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+}
+
+label.check input {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+button,
+.button-link {
+  font: inherit;
+  border: 0;
+  border-radius: 10px;
+  background: #5b5bf0;
+  color: #fff;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.big {
+  width: 100%;
+  min-height: 3.25rem;
+  font-size: 1.1rem;
+  padding: 0.5rem 1rem;
+}
+
+button.small,
+.button-link {
+  min-height: 2.5rem;
+  padding: 0.4rem 0.9rem;
+  white-space: nowrap;
+}
+
+button.done {
+  background: #1f7a4d;
+}
+
+button.danger {
+  background: #c0392b;
+}
+
+.links {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.button-link {
+  line-height: 1.7rem;
+}
+
+.login {
+  max-width: 360px;
+  margin: 15vh auto 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.error-text {
+  color: #ff8a80;
+  min-height: 1.2em;
+}
+
+.hint {
+  color: #9a9ab8;
+  font-size: 0.9rem;
+}
+
+/* Status bar */
+.status {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: none;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.status.ok,
+.status.error {
+  display: block;
+}
+
+.status.ok {
+  background: #1f7a4d;
+}
+
+.status.error {
+  background: #c0392b;
+}
+
+/* Stats */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 0.5rem;
+}
+
+.stat {
+  background: #0f0f24;
+  border-radius: 10px;
+  padding: 0.75rem;
+}
+
+.stat-value {
+  font-size: 1.6rem;
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.stat-label {
+  color: #b8b8ff;
+  text-transform: capitalize;
+}
+
+.stat-note {
+  color: #9a9ab8;
+  font-size: 0.8rem;
+}
+
+/* Chart */
+.chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 160px;
+  padding-bottom: 1.4rem;
+}
+
+.bar {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  position: relative;
+}
+
+.bar-fill {
+  width: 100%;
+  min-height: 2px;
+  background: #5b5bf0;
+  border-radius: 4px 4px 0 0;
+}
+
+.bar-count {
+  font-size: 0.75rem;
+  color: #b8b8ff;
+}
+
+.bar-label {
+  position: absolute;
+  bottom: -1.3rem;
+  font-size: 0.7rem;
+  color: #9a9ab8;
+  white-space: nowrap;
+}
+
+/* Settings */
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.5rem;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: #2a2a4a;
+  text-transform: capitalize;
+}
+
+.choice small {
+  text-transform: none;
+  opacity: 0.85;
+}
+
+.choice.active {
+  background: #5b5bf0;
+  outline: 3px solid #b8b8ff;
+}
+
+.tier-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  border-bottom: 1px solid #2a2a4a;
+  padding: 0.5rem 0;
+}
+
+.tier-row input[type='number'] {
+  margin: 0;
+}
+
+.tier-name {
+  width: 4.5rem;
+  text-transform: capitalize;
+}
+
+/* Runs table */
+.table-wrap {
+  overflow-x: auto;
+}
+
+table.runs {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.95rem;
+}
+
+table.runs th,
+table.runs td {
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid #2a2a4a;
+  text-align: left;
+  white-space: nowrap;
+}
+
+table.runs .num {
+  text-align: right;
+}
+
+table.runs .mono {
+  font-family: ui-monospace, monospace;
+}
+
+tr.hidden-run td {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+tr.hidden-run td:nth-last-child(-n + 2) {
+  opacity: 1;
+  text-decoration: none;
+}
