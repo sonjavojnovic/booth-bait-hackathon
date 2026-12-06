@@ -23,3 +23,16 @@ Bugs found in another session's folder. Write exact steps to reproduce; do not f
   on purpose (the revival screen owns its ~8 s budget).
 - Screens can show connection state with `onNetStatus()` from `client/src/net/netStatus.ts`
   (`{ online, pending }`), e.g. a small "offline" badge on the results screen.
+
+## client/vite.config.ts PWA plugin: new intro assets are unhashed under /assets/ (S6)
+
+- Not a bug today, a note from S7 (story intro). The precache list is NOT fixed: `publicFiles()`
+  walks `client/public/`, so `/assets/intro/*` and `/assets/fonts/*` are precached automatically
+  (checked in `client/dist/sw.js` after `npm run build`). `/assets/fonts/OFL.txt` is precached too.
+- Risk: `sw-template.js` serves `/assets/*` cache first, assuming hashed names. The intro files
+  keep fixed names, and the SW `VERSION` hashes only the file list + `index.html`. If someone
+  replaces `city-day.jpg` with a new image under the same name, phones that already have the
+  old SW keep showing the old image.
+- Repro: build, load the page once, replace `client/public/assets/intro/city-day.jpg` with
+  another image (same name), build again, reload: the old image still shows.
+- Suggested fix: include file contents (or mtimes) of public files in the VERSION hash.
