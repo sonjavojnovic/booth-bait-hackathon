@@ -10,22 +10,35 @@ const presetName = z.enum(['easy', 'normal', 'hard']);
 const tier = z.enum(['sticker', 'badge', 'plush']);
 const nonNegative = z.number().min(0);
 
+const chance = z.number().min(0).max(1);
+const positiveInt = z.number().int().positive();
+
 const scoringWeights = z.object({
   pointsPerFloor: nonNegative,
   pointsPerSecondSurvived: nonNegative,
-  burnoutPenalty: nonNegative,
-  pointsPerCorrectAnswer: nonNegative,
+  revivalBonus: nonNegative,
 });
 
-const difficultyPreset = z.object({
-  climbSpeedStart: z.number().positive(),
-  climbAcceleration: nonNegative,
-  windowLitIntervalMs: z.number().int().positive(),
-  burnoutMs: z.number().int().positive(),
-  maxBurnouts: z.number().int().positive(),
-  maxRunMs: z.number().int().positive(),
-  scoring: scoringWeights,
-});
+const difficultyPreset = z
+  .object({
+    climbSpeedStart: z.number().positive(),
+    climbAcceleration: nonNegative,
+    litChanceStart: chance,
+    litChancePerFloor: nonNegative,
+    litChanceMax: chance,
+    windowsPerFloorMin: positiveInt,
+    windowsPerFloorMax: positiveInt,
+    maxHearts: positiveInt,
+    maxRevivals: z.number().int().min(0),
+    maxRunMs: positiveInt,
+    scoring: scoringWeights,
+  })
+  .refine((p) => p.litChanceStart <= p.litChanceMax, {
+    message: 'litChanceStart must not be above litChanceMax',
+  })
+  .refine((p) => p.windowsPerFloorMin <= p.windowsPerFloorMax, {
+    message: 'windowsPerFloorMin must not be above windowsPerFloorMax',
+  });
 
 export const gameConfigSchema = z.object({
   presets: z.record(presetName, difficultyPreset),
@@ -38,6 +51,7 @@ const questionWithAnswer = z
     options: z.array(z.string().min(1)).min(3).max(4),
     correctIndex: z.number().int().min(0),
     topic: z.enum(['air', 'student-license', 'ide']),
+    explain: z.string().min(1).optional(),
   })
   .refine((q) => q.correctIndex < q.options.length, {
     message: 'correctIndex must point at one of the options',
@@ -57,7 +71,8 @@ export const quizConfigSchema = z
 
 const tierRule = z.object({
   minScore: nonNegative,
-  minCorrect: z.number().int().min(0),
+  /** 0 or 1: whether the revival question must have been answered correctly. */
+  minCorrect: z.number().int().min(0).max(1),
 });
 
 export const eventConfigSchema = z.object({

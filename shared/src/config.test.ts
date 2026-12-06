@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { eventConfigSchema, loadConfig, quizConfigSchema } from './config';
+import { eventConfigSchema, gameConfigSchema, loadConfig, quizConfigSchema } from './config';
 
 const configDir = fileURLToPath(new URL('../../config', import.meta.url));
 
@@ -28,6 +28,26 @@ describe('schemas', () => {
       adminPin: '1234',
       activePreset: 'normal',
       tiers: { sticker: { minScore: 0, minCorrect: 0 } },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a minCorrect above 1 (there is only one revival question)', () => {
+    const rule = { minScore: 0, minCorrect: 0 };
+    const result = eventConfigSchema.safeParse({
+      eventName: 'x',
+      adminPin: '1234',
+      activePreset: 'normal',
+      tiers: { sticker: rule, badge: rule, plush: { minScore: 0, minCorrect: 2 } },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a lit chance that starts above its maximum', () => {
+    const config = loadConfig(configDir);
+    const normal = { ...config.game.presets.normal, litChanceStart: 0.9, litChanceMax: 0.5 };
+    const result = gameConfigSchema.safeParse({
+      presets: { ...config.game.presets, normal },
     });
     expect(result.success).toBe(false);
   });
