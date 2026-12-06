@@ -61,6 +61,45 @@ PASS  board WebSockets saw the final count: 350 (32 msgs, 0 reconnects) x3
 "Dropped after" means the server handled the request and the answer was thrown away, so the
 retry was a true duplicate: the server's clientRunId idempotency absorbed all of them.
 
+## 2b. Load test with contract v3 (email, one run per email), 2026-12-06
+
+Contract v3 was not on `origin/main` yet, so the server ran from a throwaway checkout of
+`origin/s3-contract-v3` merged with `origin/main` (port 8092, its own empty database). Each
+player now sends a unique fake email `lt-<n>-<random>@example.invalid`; a retried start reuses
+the same clientRunId and email. Two new checks: retried starts never get 409, and a used email
+with a new clientRunId gets `409 email_already_played` without creating a run.
+
+| Run                 | Finished     | Duplicates | p50 / p95 / max | Requests | Dropped (before / after) | Retried-start 409s | Used email -> 409 |
+| ------------------- | ------------ | ---------- | --------------- | -------- | ------------------------ | ------------------ | ----------------- |
+| localhost           | 50/50 (100%) | 0          | 4 / 8 / 122 ms  | 313      | -                        | 0                  | PASS              |
+| localhost `--flaky` | 50/50 (100%) | 0          | 4 / 7 / 162 ms  | 364      | 47 / 55                  | 0                  | PASS              |
+
+`--flaky` output:
+
+```
+Load test 843b: 50 players, 3 boards, http://localhost:8092, FLAKY (30% dropped), ramp 20 s, one IP per player
+| players finished (eventual success) | 50/50 (100.0%) |
+| requests sent / answered | 364 / 364 |
+| dropped on purpose (before / after server) | 47 / 55 |
+| network errors / 429 / 5xx | 0 / 0 / 0 |
+| latency p50 / p95 / max | 4 / 7 / 162 ms |
+PASS  all players finished: 50/50
+PASS  unique runs: 50
+PASS  board totalRuns grew by exactly N (0 duplicates): 50 -> 100 (+50)
+PASS  retried starts never got 409: 0 x 409
+PASS  used email + new clientRunId -> 409 email_already_played (no new run): 409 email_already_played
+PASS  repeated requests gave the same answer: 0 mismatches
+PASS  board WebSockets saw the final count: 100 (31 msgs, 0 reconnects) x3
+```
+
+55 answers (all request types, starts included) were thrown away after the server handled
+them, so those retries were true duplicates; none of the retried starts got a 409. The server log (1371 lines) contains no email
+(`grep -c example.invalid` = 0). Client: `api.test.ts` / `outbox.test.ts` check that 409 is not
+retried and that the start request and any email never reach localStorage.
+
+Until contract v3 is merged to `main`, the new 409 check is expected to FAIL against a `main`
+server, which ignores the email (not run, to keep test runs out of the real database).
+
 ## 3. Restart checks
 
 ### 3a. Server killed during a load test (`npm run restart-test -- --flaky`)
