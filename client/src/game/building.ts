@@ -15,7 +15,10 @@ export interface FloorPlan {
 /** Windows on the ground floor, beside the dorm door. Exactly one is lit: the starter. */
 export const GROUND_WINDOWS = { min: 2, max: 3 } as const;
 
-/** Floors 1 and 2 always have a lit window too: an easy staircase to learn the tap. */
+/**
+ * Floors 1 and 2 always have a lit window too: an easy staircase to learn the tap. Like the
+ * ground floor they never cost a heart when they leave the frame (see world.ts).
+ */
 export const STAIRCASE_FLOORS = 2;
 
 /** Window count range from the preset, kept to what fits on one floor (1-6). */

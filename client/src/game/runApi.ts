@@ -21,7 +21,8 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 /**
  * POST /api/run/start, retried while the network or server is down (same clientRunId,
- * so the server makes one run). Rejects only for a non-retryable error such as a bad nickname.
+ * so the server makes one run). Rejects only for a non-retryable error such as a bad nickname
+ * or email (400) or 409 email_already_played. The body lives in memory only: no outbox.
  */
 export function startRunWithRetry(
   nickname: string,
@@ -51,8 +52,4 @@ export function startRunWithRetry(
   };
 }
 
-/** Readable message for an error from startRunWithRetry(). */
-export function startErrorMessage(error: unknown): string {
-  if (error instanceof ApiRequestError && error.body?.error) return error.body.error;
-  return 'Could not start. Try again.';
-}
+// Error messages for the form: startNotice() in signup.ts.

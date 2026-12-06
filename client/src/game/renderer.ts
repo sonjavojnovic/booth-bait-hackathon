@@ -6,7 +6,7 @@
 
 import { GAME_HEIGHT, GAME_WIDTH } from '../canvas';
 import { drawEffects, shakeOffset, type Effects } from './effects';
-import { drawText } from './font';
+import { drawText, textWidth } from './font';
 import { starterIndex, windowVariant } from './building';
 import {
   BASE_Y,
@@ -428,18 +428,21 @@ function drawStarterHint(ctx: CanvasRenderingContext2D, world: World, clockMs: n
   ctx.fillRect(x + w - 1, y, 1, h);
   ctx.globalAlpha = 1;
 
+  // The hint sits on the street below the building, so it never covers a window, with an
+  // arrow pointing up into the starter window.
   const text = 'TAP THE LIT WINDOW';
-  const cx = Math.max(40, Math.min(GAME_WIDTH - 40, r.x + r.w / 2));
-  const textY = r.y - 34;
+  const half = Math.ceil(textWidth(text) / 2) + 3;
+  const cx = Math.round(Math.max(half, Math.min(GAME_WIDTH - half, r.x + r.w / 2)));
+  const textY = r.y + r.h + 13;
   ctx.fillStyle = PALETTE.hudBg;
-  ctx.fillRect(cx - 38, textY - 3, 76, 11);
+  ctx.fillRect(cx - half, textY - 2, half * 2, 9);
   drawText(ctx, text, cx, textY, { color: PALETTE.windowLit, align: 'center' });
-  // Arrow pointing down at the starter window, bobbing.
+  // Arrow pointing up at the starter window, bobbing.
   const ax = Math.round(r.x + r.w / 2);
-  const ay = r.y - 19 + (Math.floor(clockMs / 250) % 2);
+  const tip = r.y + r.h + 3 + (Math.floor(clockMs / 250) % 2);
   ctx.fillStyle = PALETTE.windowLit;
-  ctx.fillRect(ax - 1, ay - 5, 2, 6);
-  for (let i = 0; i < 4; i++) ctx.fillRect(ax - 4 + i, ay + 1 + i, 8 - i * 2, 1);
+  for (let i = 0; i < 4; i++) ctx.fillRect(ax - i, tip + i, 1 + i * 2, 1);
+  ctx.fillRect(ax - 1, tip + 4, 3, 4);
 }
 
 function drawGameOver(ctx: CanvasRenderingContext2D, info: NonNullable<Overlay['gameOver']>): void {
