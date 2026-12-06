@@ -1,6 +1,6 @@
 // Owner: S2 game. Registers the 'intro' and 'game' screens.
 //
-// Flow: intro (nickname -> POST /api/run/start -> cinematic) -> game (-> revival) -> results.
+// Flow: intro (nickname + email -> POST /api/run/start -> cinematic) -> game (-> revival) -> results.
 // The results screen receives a ResultsHandoff (see session.ts) as its router data.
 
 import type { ScreenContext } from '../main';

@@ -30,3 +30,11 @@ export function barHeights(buckets: RunsBucket[]): number[] {
   const max = Math.max(0, ...buckets.map((b) => b.count));
   return buckets.map((b) => (max === 0 ? 0 : Math.round((b.count / max) * 100)));
 }
+
+/** Message after "Allow replay": released, or why not. */
+export function replayMessage(nickname: string, released: boolean, hadEmail: boolean): string {
+  if (released) return `${nickname}: released, they can play again`;
+  return hadEmail
+    ? `${nickname}: already finished, can't release`
+    : `${nickname}: no email stored, nothing to release`;
+}

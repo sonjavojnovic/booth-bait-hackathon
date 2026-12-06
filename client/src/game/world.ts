@@ -11,7 +11,7 @@
 // until the hearts run out. maxRunMs (15 min) is only a backstop ('time' end, "Sunrise!").
 
 import type { DifficultyPreset } from '@allnighter/shared';
-import { floorPlan, type FloorPlan } from './building';
+import { floorPlan, STAIRCASE_FLOORS, type FloorPlan } from './building';
 import { hasLeftFrame, hitTestWindow, windowKey, type WindowRef } from './layout';
 import {
   climbSpeed,
@@ -195,8 +195,10 @@ export function stepWorld(world: World, dtMs: number): WorldEvent[] {
 /**
  * Every lit, untapped window that has fully left the frame costs one heart, exactly once.
  * Stops as soon as hearts reach 0: what is left is checked after the revival (inside the grace).
- * Checking starts at floor 1: the ground floor (with the starter window) never costs a heart,
- * even if the player started on a higher window and left the starter untapped.
+ * The ground floor and the staircase floors (1-2) never cost a heart: they start at the bottom
+ * edge and leave the frame 2-3 s after the first tap, too soon for a first-timer to be blamed.
+ * Their lit windows still give a boost when tapped. Checking starts at floor 1 (the ground floor
+ * is never checked), and floors 1-2 are marked spared like windows inside the grace.
  */
 function checkWindowsLeavingFrame(world: World, events: WorldEvent[]): void {
   while (hasLeftFrame(world.checkedFloor + 1, world.climb)) {
@@ -207,7 +209,7 @@ function checkWindowsLeavingFrame(world: World, events: WorldEvent[]): void {
       if (world.phase !== 'playing') return;
       const mark = markFor(world, { floor, index });
       mark.missedAtMs = world.timeMs;
-      if (world.timeMs < world.graceUntilMs) {
+      if (floor <= STAIRCASE_FLOORS || world.timeMs < world.graceUntilMs) {
         mark.spared = true;
         continue;
       }

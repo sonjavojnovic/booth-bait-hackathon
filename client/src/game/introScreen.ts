@@ -1,6 +1,10 @@
-// The 'intro' screen: title over a daytime city with Kodee waving and a nickname form.
-// On START it calls POST /api/run/start and, while that request runs, plays the
-// ~4 s cinematic (day -> night, stars, zoom into the dorm). Tap skips the cinematic.
+// The 'intro' screen: title over a daytime city with Kodee waving and the sign-up form
+// (nickname + email). On START it calls POST /api/run/start and, while that request runs,
+// plays the ~4 s cinematic (day -> night, stars, zoom into the dorm). Tap skips the cinematic.
+// Every run starts here, through the form: there is no "play again" that skips it, and the
+// server decides whether this email may play (409 email_already_played).
+// The email is kept in memory only, so it can be shown again after a failed start, and is
+// cleared once the start succeeds. It is never stored on the device.
 
 import type { StartRunResponse } from '@allnighter/shared';
 import type { ScreenContext, Screen } from '../main';
@@ -9,14 +13,10 @@ import { playSound, unlockAudio } from './audio';
 import { guardCanvas } from './input';
 import { drawIntro, easeInOut, progress } from './introScene';
 import { createLoop } from './loop';
-import { showNicknameForm, type NicknameForm } from './nicknameForm';
-import {
-  startErrorMessage,
-  startRunWithRetry,
-  type StartAttempt,
-  type StartStatus,
-} from './runApi';
-import { loadNickname, newClientRunId, saveNickname, type GameStartData } from './session';
+import type { StartAttempt, StartStatus } from './runApi';
+import { loadNickname, newClientRunId, type GameStartData } from './session';
+import { startNotice, startSignup, type FormNotice, type SignupInput } from './signup';
+import { showSignupForm, type SignupForm } from './signupForm';
 
 const CINEMATIC_MS = 4000;
 const CAPTION = 'HACKATHON NIGHT IS COMING...';
@@ -27,7 +27,9 @@ export function createIntroScreen({ router, view }: ScreenContext): Screen {
   let phase: Phase = 'title';
   let timeMs = 0;
   let cinematicMs = 0;
-  let form: NicknameForm | null = null;
+  let form: SignupForm | null = null;
+  /** The email typed in the form, in memory only (never in storage). */
+  let pendingEmail = '';
   let attempt: StartAttempt | null = null;
   let startData: GameStartData | null = null;
   let status: StartStatus = 'connecting';
@@ -63,24 +65,25 @@ export function createIntroScreen({ router, view }: ScreenContext): Screen {
     if (phase === 'cinematic') cinematicMs = CINEMATIC_MS;
   }
 
-  function begin(nickname: string): void {
+  function begin(input: SignupInput): void {
     unlockAudio(); // Must happen inside the tap that pressed START.
     playSound('start');
-    saveNickname(nickname);
     form?.setBusy(true);
+    pendingEmail = input.email;
     const clientRunId = newClientRunId();
     status = 'connecting';
-    const email = ''; // TODO S2: email from the intro form
-    const current = startRunWithRetry(nickname, email, clientRunId, (s) => (status = s));
+    const current = startSignup(input, clientRunId, (s) => (status = s));
     attempt = current;
+    const { nickname } = input;
     current.promise.then(
       (res: StartRunResponse) => {
         if (attempt !== current) return; // Screen was left meanwhile.
+        pendingEmail = ''; // Started: the email field is empty next time.
         prefetchRevival(res.runId); // So the revival question can show even offline.
         startData = { runId: res.runId, clientRunId, nickname, ...pickPreset(res) };
       },
       (error: unknown) => {
-        if (attempt === current) backToTitle(startErrorMessage(error));
+        if (attempt === current) backToTitle(startNotice(error));
       },
     );
     form?.remove();
@@ -89,16 +92,16 @@ export function createIntroScreen({ router, view }: ScreenContext): Screen {
     cinematicMs = 0;
   }
 
-  function backToTitle(message: string): void {
+  function backToTitle(notice: FormNotice): void {
     if (phase !== 'cinematic') return;
     phase = 'title';
     showForm();
-    form?.showError(message);
+    form?.showNotice(notice);
   }
 
   function showForm(): void {
     form?.remove();
-    form = showNicknameForm(loadNickname(), begin);
+    form = showSignupForm({ nickname: loadNickname(), email: pendingEmail }, begin);
   }
 
   return {
@@ -106,6 +109,7 @@ export function createIntroScreen({ router, view }: ScreenContext): Screen {
       phase = 'title';
       timeMs = 0;
       startData = null;
+      pendingEmail = '';
       showForm();
       unguard = guardCanvas(view.canvas);
       view.canvas.addEventListener('pointerdown', onSkip);

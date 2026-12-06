@@ -124,28 +124,46 @@ describe('start grace and the ground floor', () => {
   it('a lit window that leaves the frame inside the start grace costs nothing', () => {
     const world = createWorld(7, roomy);
     tapStarter(world);
-    world.climb = leaveClimb(1) - 1e-6;
+    const floor = 4; // Even: always has a lit window. Above the staircase.
+    world.climb = leaveClimb(floor) - 1e-6;
     const events = runFor(world, 50);
     expect(world.timeMs).toBeLessThan(TUNING.startGraceMs);
-    expect(hasLeftFrame(1, world.climb)).toBe(true);
+    expect(hasLeftFrame(floor, world.climb)).toBe(true);
     expect(events.filter((e) => e.type === 'missed')).toEqual([]);
     expect(world.missedWindows).toBe(0);
     expect(world.hearts).toBe(roomy.maxHearts);
-    const litIndex = planOf(world, 1).lit.indexOf(true);
-    expect(markOf(world, 1, litIndex)?.spared).toBe(true);
+    const litIndex = planOf(world, floor).lit.indexOf(true);
+    expect(markOf(world, floor, litIndex)?.spared).toBe(true);
   });
 
   it('one that leaves after the start grace costs one heart', () => {
     const world = createWorld(7, roomy);
     tapStarter(world);
     runFor(world, TUNING.startGraceMs + 100);
-    expect(hasLeftFrame(1, world.climb)).toBe(false);
-    world.climb = leaveClimb(1) - 1e-6;
+    const floor = 4;
+    expect(hasLeftFrame(floor, world.climb)).toBe(false);
+    world.climb = leaveClimb(floor) - 1e-6;
     runFor(world, 50);
-    const lit = litCount(planOf(world, 1));
+    // Floors 1-3 left in the same step: 1-2 are the staircase (free), 3 may cost too.
+    const lit = litCount(planOf(world, 3)) + litCount(planOf(world, floor));
     expect(lit).toBeGreaterThan(0);
     expect(world.missedWindows).toBe(lit);
     expect(world.hearts).toBe(roomy.maxHearts - lit);
+  });
+
+  it('the staircase floors 1-2 may leave untapped without costing a heart, even after the grace', () => {
+    const world = createWorld(7, roomy);
+    tapStarter(world);
+    runFor(world, TUNING.startGraceMs + 100);
+    world.climb = leaveClimb(2) - 1e-6;
+    const events = runFor(world, 50);
+    expect(hasLeftFrame(2, world.climb)).toBe(true);
+    expect(events.filter((e) => e.type === 'missed')).toEqual([]);
+    expect(world.hearts).toBe(roomy.maxHearts);
+    for (const floor of [1, 2]) {
+      const litIndex = planOf(world, floor).lit.indexOf(true);
+      expect(markOf(world, floor, litIndex)?.spared).toBe(true);
+    }
   });
 
   it('the starter window may leave the frame untapped without costing a heart', () => {

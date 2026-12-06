@@ -79,20 +79,13 @@ afterEach(async () => {
 });
 
 /** A finished, finalized run in the current event, made straight in the DB. */
-function addFinishedRun(nickname: string, floors: number, revival: 0 | 1 | null = null): string {
-  const event = getCurrentEvent(db, appState.config.event.eventName, clock);
-  const row = createRunOnce(
-    {
-      id: randomUUID(),
-      clientRunId: randomUUID(),
-      eventId: event.id,
-      nickname,
-      seed: 1,
-      startedAt: clock,
-      preset: 'normal',
-    },
-    db,
-  );
+function addFinishedRun(
+  nickname: string,
+  floors: number,
+  revival: 0 | 1 | null = null,
+  email: string | null = null,
+): string {
+  const row = addUnfinishedRun(nickname, email);
   if (revival !== null) {
     setRevivalQuestion(row.id, 'q1', db);
     recordRevivalAnswer(row.id, 0, revival === 1, db, clock);
@@ -113,6 +106,24 @@ function addFinishedRun(nickname: string, floors: number, revival: 0 | 1 | null 
   );
   finalizeRun(row.id, db);
   return row.id;
+}
+
+/** A run that started but never finished (the phone died). */
+function addUnfinishedRun(nickname: string, email: string | null = null) {
+  const event = getCurrentEvent(db, appState.config.event.eventName, clock);
+  return createRunOnce(
+    {
+      id: randomUUID(),
+      clientRunId: randomUUID(),
+      eventId: event.id,
+      nickname,
+      seed: 1,
+      startedAt: clock,
+      preset: 'normal',
+      email,
+    },
+    db,
+  );
 }
 
 function get(url: string, headers: Record<string, string> = AUTH) {
@@ -426,5 +437,159 @@ describe('export and join link', () => {
     expect(parseJoinUrl('https://x.trycloudflare.com').ok).toBe(true);
     expect(parseJoinUrl('javascript:alert(1)').ok).toBe(false);
     expect(parseJoinUrl('not a url').ok).toBe(false);
+  });
+});
+
+describe('personal data (email)', () => {
+  it('shows the email in runs and CSV only with the PIN', async () => {
+    addFinishedRun('Owl', 5, null, 'owl@uni.example');
+    expect((await get('/api/admin/runs', {})).statusCode).toBe(401);
+    expect((await get('/api/admin/export.csv', {})).statusCode).toBe(401);
+    expect((await get('/api/admin/stats', {})).body).not.toContain('owl@uni.example');
+
+    const runs = (await get('/api/admin/runs')).json<{ runs: AdminRunDetails[] }>();
+    expect(runs.runs[0]?.email).toBe('owl@uni.example');
+    const csv = (await get('/api/admin/export.csv')).body.split('\r\n');
+    expect(csv[0]).toMatch(/^run_id,short_code,nickname,email,started_at,/);
+    expect(csv[1]).toContain(',Owl,owl@uni.example,');
+  });
+
+  it('never puts the email on the board', async () => {
+    addFinishedRun('Owl', 5, null, 'owl@uni.example');
+    const board = await get('/api/board', {});
+    expect(board.body).not.toContain('owl@uni.example');
+  });
+
+  it('searches by email', async () => {
+    addFinishedRun('Owl', 5, null, 'night.owl@uni.example');
+    addFinishedRun('Bat', 5, null, 'bat@other.example');
+    const found = (await get('/api/admin/runs?q=night.owl')).json<{ runs: AdminRunDetails[] }>();
+    expect(found.runs.map((r) => r.nickname)).toEqual(['Owl']);
+    const domain = (await get('/api/admin/runs?q=OTHER.example')).json<{
+      runs: AdminRunDetails[];
+    }>();
+    expect(domain.runs.map((r) => r.nickname)).toEqual(['Bat']);
+  });
+
+  it('filters prize winners: finished runs with a tier, plus the leader', async () => {
+    const tiers = appState.config.event.tiers;
+    tiers.sticker = { minScore: 100, minCorrect: 0 };
+    tiers.badge = { minScore: 1000, minCorrect: 0 };
+    tiers.plush = { minScore: 2000, minCorrect: 1 };
+    addFinishedRun('Low', 1);
+    addFinishedRun('Mid', 20);
+    addUnfinishedRun('Busy', 'busy@uni.example');
+    const all = (await get('/api/admin/runs')).json<{ runs: AdminRunDetails[] }>();
+    expect(all.runs).toHaveLength(3);
+    const winners = (await get('/api/admin/runs?filter=winners')).json<{
+      runs: AdminRunDetails[];
+    }>();
+    expect(winners.runs.map((r) => r.nickname)).toEqual(['Mid']);
+
+    // Nobody reached a tier: the leader is still listed.
+    tiers.sticker = { minScore: 5000, minCorrect: 0 };
+    tiers.badge = { minScore: 6000, minCorrect: 0 };
+    tiers.plush = { minScore: 7000, minCorrect: 1 };
+    const only = addFinishedRun('Top', 30);
+    const leader = (await get('/api/admin/runs?filter=winners')).json<{
+      runs: AdminRunDetails[];
+    }>();
+    expect(leader.runs.map((r) => r.runId)).toContain(only);
+  });
+
+  it('counts players by email, by nickname for runs without one', async () => {
+    addFinishedRun('Owl', 5, null, 'a@uni.example');
+    addFinishedRun('Owl', 5, null, 'b@uni.example');
+    addFinishedRun('Old', 5);
+    addFinishedRun('old', 5);
+    const stats = (await get('/api/admin/stats')).json<AdminStatsDetails>();
+    expect(stats.players).toBe(3);
+  });
+
+  it('delete-emails needs the PIN and DELETE, clears every event and returns the count', async () => {
+    addFinishedRun('Owl', 5, null, 'owl@uni.example');
+    const oldEvent = getCurrentEvent(db, 'x');
+    await send('POST', '/api/admin/reset', { clientRunId: 'r', confirm: oldEvent.name });
+    addFinishedRun('Bat', 5, null, 'bat@uni.example');
+    addFinishedRun('Cat', 5);
+
+    const noPin = await send(
+      'POST',
+      '/api/admin/delete-emails',
+      {
+        clientRunId: 'd0',
+        confirm: 'DELETE',
+      },
+      {} as typeof AUTH,
+    );
+    expect(noPin.statusCode).toBe(401);
+    const lower = await send('POST', '/api/admin/delete-emails', {
+      clientRunId: 'd1',
+      confirm: 'delete',
+    });
+    expect(lower.statusCode).toBe(400);
+
+    const body = { clientRunId: 'd2', confirm: 'DELETE' };
+    const done = await send('POST', '/api/admin/delete-emails', body);
+    expect(done.json()).toEqual({ cleared: 2 });
+    const left = db.prepare('SELECT COUNT(*) AS n FROM runs WHERE email IS NOT NULL').get() as {
+      n: number;
+    };
+    expect(left.n).toBe(0);
+    // The same click again answers the same (idempotent).
+    expect((await send('POST', '/api/admin/delete-emails', body)).json()).toEqual({ cleared: 2 });
+    // Runs, scores and the board stay.
+    expect((await get('/api/admin/runs')).json<{ runs: AdminRunDetails[] }>().runs).toHaveLength(2);
+  });
+
+  it('allow-replay frees an unfinished run and refuses a finished one', async () => {
+    const busy = addUnfinishedRun('Busy', 'busy@uni.example');
+    const done = addFinishedRun('Done', 5, null, 'done@uni.example');
+
+    const noPin = await send(
+      'POST',
+      '/api/admin/allow-replay',
+      {
+        clientRunId: 'a0',
+        runId: busy.id,
+      },
+      {} as typeof AUTH,
+    );
+    expect(noPin.statusCode).toBe(401);
+
+    const released = await send('POST', '/api/admin/allow-replay', {
+      clientRunId: 'a1',
+      runId: busy.id,
+    });
+    expect(released.json()).toEqual({ runId: busy.id, released: true });
+    const retry = await send('POST', '/api/admin/allow-replay', {
+      clientRunId: 'a1',
+      runId: busy.id,
+    });
+    expect(retry.json()).toEqual({ runId: busy.id, released: true });
+
+    // The same email can start again in this event.
+    const again = await send(
+      'POST',
+      '/api/run/start',
+      { clientRunId: 'again', nickname: 'Busy', email: 'busy@uni.example' },
+      {} as typeof AUTH,
+    );
+    expect(again.statusCode).toBe(200);
+
+    const refused = await send('POST', '/api/admin/allow-replay', {
+      clientRunId: 'a2',
+      runId: done,
+    });
+    expect(refused.json()).toEqual({ runId: done, released: false });
+    expect(getRun(done, db)?.finishedAt).not.toBeNull();
+    const row = db.prepare('SELECT email FROM runs WHERE id = ?').get(done) as { email: string };
+    expect(row.email).toBe('done@uni.example');
+
+    const missing = await send('POST', '/api/admin/allow-replay', {
+      clientRunId: 'a3',
+      runId: 'nope',
+    });
+    expect(missing.statusCode).toBe(404);
   });
 });

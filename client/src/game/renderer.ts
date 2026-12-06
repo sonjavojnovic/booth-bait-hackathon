@@ -6,7 +6,7 @@
 
 import { GAME_HEIGHT, GAME_WIDTH } from '../canvas';
 import { drawEffects, shakeOffset, type Effects } from './effects';
-import { drawText } from './font';
+import { drawText, textWidth } from './font';
 import { starterIndex, windowVariant } from './building';
 import {
   BASE_Y,
@@ -20,7 +20,7 @@ import {
   windowRect,
   type Rect,
 } from './layout';
-import { formatElapsed, speedMultiplier, TUNING } from './logic';
+import { formatElapsed, speedMultiplier, targetClimbSpeed, TUNING } from './logic';
 import { mixColor, PALETTE } from './palette';
 import { drawMoon, drawSky, drawSkyline, drawStars, skyColors } from './scenery';
 import {
@@ -48,10 +48,10 @@ import {
 const CHEER_MS = 1200;
 /** How long a window flashes red after a tap that cost a heart. */
 const MISTAP_FLASH_MS = 350;
-/** Speed lines appear above this multiple of the start speed. */
-const SPEED_LINES_FROM = 2;
-/** Above this multiple of the start speed: 1 px camera jitter and a brighter glow. */
-const FAST_FROM = 3;
+/** Speed lines appear above this climb speed (floors per second). */
+const SPEED_LINES_FROM = 2.4;
+/** Above this climb speed (floors per second): 1 px camera jitter and a brighter glow. */
+const FAST_FROM = 3.6;
 /** Dawn colours creep in from this floor up (subtle, never full daylight). */
 const DAWN_FROM_FLOOR = 100;
 const DAWN_FULL_FLOOR = 500;
@@ -77,9 +77,9 @@ export interface Overlay {
   clockMs: number;
 }
 
-/** How fast the climb is right now, as a multiple of the preset start speed (0 before start). */
-function speedRatio(world: World): number {
-  return world.started ? currentSpeed(world) / world.preset.climbSpeedStart : 0;
+/** How fast the climb is right now in floors per second (0 before start). */
+function speedNow(world: World): number {
+  return world.started ? currentSpeed(world) : 0;
 }
 
 export function renderGame(
@@ -88,15 +88,15 @@ export function renderGame(
   fx: Effects,
   overlay: Overlay,
 ): void {
-  const ratio = speedRatio(world);
-  const fast = ratio >= FAST_FROM && world.phase === 'playing';
+  const speed = speedNow(world);
+  const fast = speed >= FAST_FROM && world.phase === 'playing';
   const offset = shakeOffset(fx);
   if (fast && fx.shakeMs <= 0) offset.x += jitter(overlay.clockMs);
   ctx.save();
   ctx.translate(offset.x, offset.y);
   drawBackground(ctx, world, overlay.clockMs);
   drawBuilding(ctx, world, overlay.clockMs, fast);
-  drawSpeedLines(ctx, world.climb, ratio);
+  drawSpeedLines(ctx, world.climb, speed);
   drawEffects(ctx, fx, world.climb);
   if (!world.started && world.phase === 'playing') drawStarterHint(ctx, world, overlay.clockMs);
   ctx.restore();
@@ -172,11 +172,11 @@ function jitter(clockMs: number): number {
 
 /**
  * Thin streaks rushing down at the left and right screen edges, beside the building's
- * windows (x 1-12 and 167-178). From 2x start speed, denser and longer as speed grows.
+ * windows (x 1-12 and 167-178). From SPEED_LINES_FROM, denser and longer as speed grows.
  */
-function drawSpeedLines(ctx: CanvasRenderingContext2D, climb: number, ratio: number): void {
-  if (ratio < SPEED_LINES_FROM) return;
-  const strength = Math.min(1, (ratio - SPEED_LINES_FROM) / 1.5);
+function drawSpeedLines(ctx: CanvasRenderingContext2D, climb: number, speed: number): void {
+  if (speed < SPEED_LINES_FROM) return;
+  const strength = Math.min(1, (speed - SPEED_LINES_FROM) / 1.8);
   const perSide = 3 + Math.round(strength * 7);
   const length = 8 + Math.round(strength * 22);
   const span = GAME_HEIGHT + length;
@@ -381,12 +381,13 @@ function drawHud(ctx: CanvasRenderingContext2D, world: World, fx: Effects): void
   }
 }
 
-/** "X1.0" growing to "X3.8", with a small bar that fills up to the speed cap. */
+/** "X1.0" growing to "X2.3", with a small bar that fills up to the speed cap. */
 function drawSpeedGauge(ctx: CanvasRenderingContext2D, world: World): void {
   const multiplier = speedMultiplier(world.preset, world.timeMs);
   const top = TUNING.maxClimbSpeedCap / world.preset.climbSpeedStart;
   const fill = top > 1 ? Math.max(0, Math.min(1, (multiplier - 1) / (top - 1))) : 1;
-  const color = multiplier >= FAST_FROM ? PALETTE.accent : PALETTE.windowLit;
+  const color =
+    targetClimbSpeed(world.preset, world.timeMs) >= FAST_FROM ? PALETTE.accent : PALETTE.windowLit;
   const cx = 127;
   drawText(ctx, `X${multiplier.toFixed(1)}`, cx, 5, { color, align: 'center' });
   ctx.fillStyle = PALETTE.windowFrame;
@@ -428,18 +429,21 @@ function drawStarterHint(ctx: CanvasRenderingContext2D, world: World, clockMs: n
   ctx.fillRect(x + w - 1, y, 1, h);
   ctx.globalAlpha = 1;
 
+  // The hint sits on the street below the building, so it never covers a window, with an
+  // arrow pointing up into the starter window.
   const text = 'TAP THE LIT WINDOW';
-  const cx = Math.max(40, Math.min(GAME_WIDTH - 40, r.x + r.w / 2));
-  const textY = r.y - 34;
+  const half = Math.ceil(textWidth(text) / 2) + 3;
+  const cx = Math.round(Math.max(half, Math.min(GAME_WIDTH - half, r.x + r.w / 2)));
+  const textY = r.y + r.h + 13;
   ctx.fillStyle = PALETTE.hudBg;
-  ctx.fillRect(cx - 38, textY - 3, 76, 11);
+  ctx.fillRect(cx - half, textY - 2, half * 2, 9);
   drawText(ctx, text, cx, textY, { color: PALETTE.windowLit, align: 'center' });
-  // Arrow pointing down at the starter window, bobbing.
+  // Arrow pointing up at the starter window, bobbing.
   const ax = Math.round(r.x + r.w / 2);
-  const ay = r.y - 19 + (Math.floor(clockMs / 250) % 2);
+  const tip = r.y + r.h + 3 + (Math.floor(clockMs / 250) % 2);
   ctx.fillStyle = PALETTE.windowLit;
-  ctx.fillRect(ax - 1, ay - 5, 2, 6);
-  for (let i = 0; i < 4; i++) ctx.fillRect(ax - 4 + i, ay + 1 + i, 8 - i * 2, 1);
+  for (let i = 0; i < 4; i++) ctx.fillRect(ax - i, tip + i, 1 + i * 2, 1);
+  ctx.fillRect(ax - 1, tip + 4, 3, 4);
 }
 
 function drawGameOver(ctx: CanvasRenderingContext2D, info: NonNullable<Overlay['gameOver']>): void {
