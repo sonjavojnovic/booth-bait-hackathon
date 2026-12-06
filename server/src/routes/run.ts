@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import {
-  computeScore,
+  heartsLostIsPlausible,
   maxPlausibleFloors,
   randomSeed,
   ROUTES,
@@ -18,11 +18,12 @@ import { activePreset, appState } from '../appState';
 import { clientIp } from '../clientIp';
 import {
   createRunOnce,
+  finalizeRun,
   finishRunOnce,
   getCurrentEvent,
   getDb,
+  getRank,
   getRunRow,
-  notifyBoard,
   type Db,
   type RunRow,
 } from '../db';
@@ -211,9 +212,14 @@ export function parseStartBody(body: unknown): Parsed<{ clientRunId: string; nic
 
 export interface FinishInput {
   floors: number;
-  burnouts: number;
-  survivalMs: number;
+  boosts: number;
+  misTaps: number;
+  missedWindows: number;
+  /** Active play time; the revival pause is excluded. */
+  durationMs: number;
 }
+
+const FINISH_COUNTS = ['floors', 'boosts', 'misTaps', 'missedWindows'] as const;
 
 function isNonNegativeNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -224,19 +230,22 @@ export function parseFinishBody(body: unknown): Parsed<FinishInput> {
   if (!parseClientRunId(body.clientRunId)) {
     return { ok: false, error: 'clientRunId must be a string of 1-64 characters' };
   }
-  const { floors, burnouts, survivalMs } = body;
-  if (!isNonNegativeNumber(floors) || !isNonNegativeNumber(burnouts)) {
-    return { ok: false, error: 'floors and burnouts must be numbers >= 0' };
+  for (const key of FINISH_COUNTS) {
+    if (!isNonNegativeNumber(body[key]))
+      return { ok: false, error: `${key} must be a number >= 0` };
   }
-  if (!isNonNegativeNumber(survivalMs)) {
-    return { ok: false, error: 'survivalMs must be a number >= 0' };
+  if (!isNonNegativeNumber(body.durationMs)) {
+    return { ok: false, error: 'durationMs must be a number >= 0' };
   }
+  const count = (key: (typeof FINISH_COUNTS)[number]): number => Math.floor(body[key] as number);
   return {
     ok: true,
     value: {
-      floors: Math.floor(floors),
-      burnouts: Math.floor(burnouts),
-      survivalMs: Math.round(survivalMs),
+      floors: count('floors'),
+      boosts: count('boosts'),
+      misTaps: count('misTaps'),
+      missedWindows: count('missedWindows'),
+      durationMs: Math.round(body.durationMs),
     },
   };
 }
@@ -248,31 +257,48 @@ export const PLAUSIBILITY_SLACK_MS = 3000;
 /** Extra floors allowed on top of maxPlausibleFloors (rounding, frame timing). */
 export const PLAUSIBILITY_SLACK_FLOORS = 2;
 
-/** Returns a reason if the result cannot come from a real run, otherwise null. */
+/** Hearts a correct revival gave, from the server's own record (never from the client). */
+export function heartsGrantedFor(run: RunRow, preset: DifficultyPreset): number {
+  return Math.min(preset.maxRevivals, run.revival_correct === 1 ? 1 : 0);
+}
+
+/**
+ * Returns a reason if the result cannot come from a real run, otherwise null.
+ * `elapsedMs` is the server's own time since start (it includes the revival pause, so it is
+ * always at least the active play time).
+ */
 export function implausibleReason(
   input: FinishInput,
   elapsedMs: number,
   preset: DifficultyPreset,
+  heartsGranted: number,
 ): string | null {
   const allowedMs = elapsedMs + PLAUSIBILITY_SLACK_MS;
   const maxFloors = maxPlausibleFloors(allowedMs, preset) + PLAUSIBILITY_SLACK_FLOORS;
   if (input.floors > maxFloors) return `floors ${input.floors} > ${maxFloors} possible`;
-  if (input.survivalMs > allowedMs) return 'survivalMs is longer than the run';
-  if (input.survivalMs > preset.maxRunMs + PLAUSIBILITY_SLACK_MS) {
-    return 'survivalMs is longer than maxRunMs';
+  if (input.durationMs > allowedMs) return 'durationMs is longer than the run';
+  if (input.durationMs > preset.maxRunMs + PLAUSIBILITY_SLACK_MS) {
+    return 'durationMs is longer than maxRunMs';
   }
-  if (input.burnouts > preset.maxBurnouts) return 'more burnouts than maxBurnouts';
+  const heartsLost = input.misTaps + input.missedWindows;
+  if (!heartsLostIsPlausible(heartsLost, preset.maxHearts, heartsGranted)) {
+    const most = preset.maxHearts + heartsGranted;
+    return `hearts lost ${heartsLost}, expected ${preset.maxHearts}..${most}`;
+  }
   return null;
 }
 
 // ---- Responses ----
 
-function toFinishResponse(row: RunRow): FinishRunResponse {
+function toFinishResponse(row: RunRow, db: Db): FinishRunResponse {
+  const rank = getRank(row, db);
   return {
-    runId: row.id,
     score: row.score,
+    tier: row.tier,
+    rank,
+    isLeader: rank === 1,
+    revivalCorrect: row.revival_correct,
     floors: row.floors,
-    burnouts: row.burnouts,
     survivalMs: row.survival_ms,
   };
 }
@@ -324,22 +350,39 @@ const runRoutes: FastifyPluginAsync<RunRoutesOptions> = async (app, options) => 
 
     const run = getRunRow(request.params.id, db());
     if (!run) return sendError(reply, 404, 'not_found', 'Run not found');
-    if (run.finished_at !== null) return toFinishResponse(run); // idempotent repeat
+    // Idempotent: a repeated finish returns the stored result (rank is the current one).
+    if (run.finished_at !== null) return toFinishResponse(run, db());
 
     const finishedAt = now();
     const preset = appState.config.game.presets[run.preset];
-    const reason = implausibleReason(parsed.value, finishedAt - run.started_at, preset);
+    const granted = heartsGrantedFor(run, preset);
+    const reason = implausibleReason(parsed.value, finishedAt - run.started_at, preset, granted);
     if (reason) {
       request.log.warn({ runId: run.id, reason }, 'implausible run rejected');
       return sendError(reply, 422, 'implausible', 'This result is not possible');
     }
 
-    const score = computeScore({ ...parsed.value, correct: null }, preset);
-    const stored = finishRunOnce(run.id, { ...parsed.value, score }, finishedAt, db());
-    if (!stored) return sendError(reply, 404, 'not_found', 'Run not found');
-    if (stored.changed) notifyBoard();
-    return toFinishResponse(stored.row);
+    const row = storeFinishedRun(run.id, parsed.value, finishedAt, db());
+    if (!row) return sendError(reply, 404, 'not_found', 'Run not found');
+    return toFinishResponse(row, db());
   });
 };
+
+/** Stores the summary and computes score + tier (finalizeRun) in one transaction. */
+function storeFinishedRun(
+  runId: string,
+  input: FinishInput,
+  finishedAt: number,
+  db: Db,
+): RunRow | undefined {
+  return db.transaction(() => {
+    const { durationMs, ...counts } = input;
+    const result = { ...counts, heartsLost: input.misTaps + input.missedWindows };
+    const stored = finishRunOnce(runId, { ...result, survivalMs: durationMs }, finishedAt, db);
+    if (!stored) return undefined;
+    finalizeRun(runId, db); // also notifies the board
+    return getRunRow(runId, db);
+  })();
+}
 
 export default runRoutes;

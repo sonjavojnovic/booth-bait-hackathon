@@ -12,7 +12,15 @@ import {
 } from '@allnighter/shared';
 import { loadConfig } from '@allnighter/shared/config';
 import { appState, initAppState } from '../appState';
-import { finalizeRun, getRun, openDb, type Db } from '../db';
+import {
+  finalizeRun,
+  getRevival,
+  getRun,
+  openDb,
+  recordRevivalAnswer,
+  setRevivalQuestion,
+  type Db,
+} from '../db';
 import { paths } from '../paths';
 import wsRoutes from '../ws';
 import boardRoutes, { type BoardSnapshotWithPlayers } from './board';
@@ -69,14 +77,20 @@ async function start(clientRunId: string, nickname = 'player1', ip = '10.0.0.1')
   });
 }
 
-async function finish(
-  runId: string,
-  body: { floors: number; burnouts?: number; survivalMs: number },
-) {
+interface FinishBody {
+  floors: number;
+  boosts?: number;
+  misTaps?: number;
+  missedWindows?: number;
+  durationMs: number;
+}
+
+/** Defaults: the run ended after losing exactly maxHearts (3) hearts, no revival. */
+async function finish(runId: string, body: FinishBody) {
   return app.inject({
     method: 'POST',
     url: `/api/run/${runId}/finish`,
-    payload: { clientRunId: 'c', burnouts: 0, ...body },
+    payload: { clientRunId: 'c', boosts: 0, misTaps: 1, missedWindows: 2, ...body },
   });
 }
 
@@ -84,10 +98,18 @@ async function finish(
 async function playRun(clientRunId: string, nickname: string, floors: number, elapsedMs = 40_000) {
   const started = (await start(clientRunId, nickname)).json<StartRunResponse>();
   clock += elapsedMs;
-  const finished = await finish(started.runId, { floors, survivalMs: elapsedMs });
+  const finished = await finish(started.runId, { floors, durationMs: elapsedMs });
   expect(finished.statusCode).toBe(200);
   return started.runId;
 }
+
+/** Gives the run a revival question and records the answer, as the quiz route will. */
+function answerRevival(runId: string, correct: boolean): void {
+  setRevivalQuestion(runId, 'q1', db);
+  recordRevivalAnswer(runId, correct ? 0 : 1, correct, db, clock);
+}
+
+const scoring = () => appState.config.game.presets.normal.scoring;
 
 describe('POST /api/run/start', () => {
   it('creates a run with a seed and the active preset', async () => {
@@ -98,6 +120,7 @@ describe('POST /api/run/start', () => {
     expect(Number.isInteger(body.seed)).toBe(true);
     expect(body.presetName).toBe(appState.config.event.activePreset);
     expect(body.preset).toEqual(appState.config.game.presets[body.presetName]);
+    expect(body.preset.maxHearts).toBe(3);
     expect(body.serverTime).toBe(clock);
     expect(getRun(body.runId, db)?.nickname).toBe('player1');
   });
@@ -122,29 +145,53 @@ describe('POST /api/run/start', () => {
 });
 
 describe('POST /api/run/:id/finish', () => {
-  it('stores the result and computes the score on the server', async () => {
+  it('stores the summary and returns score, tier, rank and isLeader', async () => {
     const { runId } = (await start('client-1')).json<StartRunResponse>();
     clock += 30_000;
-    const response = await finish(runId, { floors: 30, burnouts: 1, survivalMs: 30_000 });
-    expect(response.statusCode).toBe(200);
-    const w = appState.config.game.presets.normal.scoring;
-    const expected = 30 * w.pointsPerFloor + 30 * w.pointsPerSecondSurvived - w.burnoutPenalty;
-    expect(response.json<FinishRunResponse>()).toEqual({
-      runId,
-      score: expected,
+    const response = await finish(runId, {
       floors: 30,
-      burnouts: 1,
+      boosts: 25,
+      misTaps: 1,
+      missedWindows: 2,
+      durationMs: 30_000,
+    });
+    expect(response.statusCode).toBe(200);
+    const w = scoring();
+    const expected = 30 * w.pointsPerFloor + 30 * w.pointsPerSecondSurvived;
+    expect(response.json<FinishRunResponse>()).toEqual({
+      score: expected,
+      tier: 'sticker',
+      rank: 1,
+      isLeader: true,
+      revivalCorrect: null,
+      floors: 30,
       survivalMs: 30_000,
     });
-    expect(getRun(runId, db)?.finishedAt).toBe(clock);
+    expect(getRun(runId, db)).toMatchObject({
+      finishedAt: clock,
+      boosts: 25,
+      misTaps: 1,
+      missedWindows: 2,
+      heartsLost: 3,
+      score: expected,
+      tier: 'sticker',
+    });
   });
 
-  it('is idempotent: a repeated finish returns the first result', async () => {
+  it('ranks a lower score below the leader', async () => {
+    await playRun('c-top', 'topper', 40);
+    const { runId } = (await start('c-low', 'lower')).json<StartRunResponse>();
+    clock += 40_000;
+    const body = (await finish(runId, { floors: 10, durationMs: 40_000 })).json();
+    expect(body).toMatchObject({ rank: 2, isLeader: false });
+  });
+
+  it('is idempotent: a repeated finish returns the stored result', async () => {
     const { runId } = (await start('client-1')).json<StartRunResponse>();
     clock += 30_000;
-    const first = await finish(runId, { floors: 20, survivalMs: 30_000 });
+    const first = await finish(runId, { floors: 20, durationMs: 30_000 });
     clock += 5_000;
-    const second = await finish(runId, { floors: 25, survivalMs: 35_000 });
+    const second = await finish(runId, { floors: 25, durationMs: 35_000 });
     expect(second.statusCode).toBe(200);
     expect(second.json()).toEqual(first.json());
   });
@@ -152,57 +199,164 @@ describe('POST /api/run/:id/finish', () => {
   it('rejects implausible floors with 422', async () => {
     const { runId } = (await start('client-1')).json<StartRunResponse>();
     clock += 10_000;
-    const response = await finish(runId, { floors: 500, survivalMs: 10_000 });
+    const response = await finish(runId, { floors: 500, durationMs: 10_000 });
     expect(response.statusCode).toBe(422);
     expect(response.json()).toMatchObject({ code: 'implausible' });
     expect(getRun(runId, db)?.finishedAt).toBeNull();
   });
 
-  it('rejects a survival time longer than the server saw', async () => {
+  it('rejects a play time longer than the server saw', async () => {
     const { runId } = (await start('client-1')).json<StartRunResponse>();
     clock += 5_000;
-    const response = await finish(runId, { floors: 1, survivalMs: 50_000 });
+    const response = await finish(runId, { floors: 1, durationMs: 50_000 });
     expect(response.statusCode).toBe(422);
   });
 
-  it('returns 404 for an unknown run and 400 for a bad body', async () => {
-    expect((await finish('nope', { floors: 1, survivalMs: 1 })).statusCode).toBe(404);
+  it('rejects fewer hearts lost than maxHearts with 422', async () => {
     const { runId } = (await start('client-1')).json<StartRunResponse>();
-    expect((await finish(runId, { floors: -1, survivalMs: 1 })).statusCode).toBe(400);
+    clock += 20_000;
+    const response = await finish(runId, {
+      floors: 10,
+      misTaps: 1,
+      missedWindows: 1,
+      durationMs: 20_000,
+    });
+    expect(response.statusCode).toBe(422);
+  });
+
+  it('rejects more than maxHearts lost without a correct revival on record', async () => {
+    const { runId } = (await start('client-1')).json<StartRunResponse>();
+    answerRevival(runId, false);
+    clock += 20_000;
+    const response = await finish(runId, {
+      floors: 10,
+      misTaps: 2,
+      missedWindows: 2,
+      durationMs: 20_000,
+    });
+    expect(response.statusCode).toBe(422);
+  });
+
+  it('a recorded correct revival allows one more heart lost and adds revivalBonus', async () => {
+    const { runId } = (await start('client-1')).json<StartRunResponse>();
+    answerRevival(runId, true);
+    clock += 20_000;
+    const four = { floors: 10, misTaps: 2, missedWindows: 2, durationMs: 20_000 };
+    const response = await finish(runId, four);
+    expect(response.statusCode).toBe(200);
+    const w = scoring();
+    expect(response.json()).toMatchObject({
+      revivalCorrect: 1,
+      score: 10 * w.pointsPerFloor + 20 * w.pointsPerSecondSurvived + w.revivalBonus,
+    });
+
+    // But never more than maxHearts + 1.
+    const other = (await start('client-2', 'player2')).json<StartRunResponse>();
+    answerRevival(other.runId, true);
+    clock += 20_000;
+    const five = { ...four, missedWindows: 3 };
+    expect((await finish(other.runId, five)).statusCode).toBe(422);
+  });
+
+  it('returns 404 for an unknown run and 400 for a bad body', async () => {
+    expect((await finish('nope', { floors: 1, durationMs: 1 })).statusCode).toBe(404);
+    const { runId } = (await start('client-1')).json<StartRunResponse>();
+    expect((await finish(runId, { floors: -1, durationMs: 1 })).statusCode).toBe(400);
+    const noMisTaps = await app.inject({
+      method: 'POST',
+      url: `/api/run/${runId}/finish`,
+      payload: { clientRunId: 'c', floors: 1, boosts: 0, missedWindows: 3, durationMs: 1 },
+    });
+    expect(noMisTaps.statusCode).toBe(400);
   });
 });
 
 describe('implausibleReason', () => {
   const preset = (): typeof appState.config.game.presets.normal =>
     appState.config.game.presets.normal;
+  const input = { boosts: 0, misTaps: 3, missedWindows: 0, durationMs: 20_000 };
 
-  it('allows the maximum plus the tolerance', () => {
+  it('allows the maximum floors plus the tolerance', () => {
     const max = maxPlausibleFloors(20_000 + 3000, preset()) + 2;
-    expect(
-      implausibleReason({ floors: max, burnouts: 0, survivalMs: 20_000 }, 20_000, preset()),
-    ).toBeNull();
-    expect(
-      implausibleReason({ floors: max + 1, burnouts: 0, survivalMs: 20_000 }, 20_000, preset()),
-    ).not.toBeNull();
+    expect(implausibleReason({ ...input, floors: max }, 20_000, preset(), 0)).toBeNull();
+    expect(implausibleReason({ ...input, floors: max + 1 }, 20_000, preset(), 0)).not.toBeNull();
+  });
+
+  it('checks hearts lost against maxHearts and heartsGranted', () => {
+    const lost = (n: number, granted: number) =>
+      implausibleReason({ ...input, floors: 1, misTaps: n }, 20_000, preset(), granted);
+    expect(lost(2, 0)).toMatch(/hearts/);
+    expect(lost(3, 0)).toBeNull();
+    expect(lost(4, 0)).toMatch(/hearts/);
+    expect(lost(4, 1)).toBeNull();
+    expect(lost(5, 1)).toMatch(/hearts/);
   });
 });
 
 describe('finalizeRun', () => {
-  it('computes the final score and tier and is idempotent', async () => {
+  it('computes score and tier from the stored revival result and is idempotent', async () => {
     const runId = await playRun('client-1', 'player1', 60, 50_000);
-    const result = finalizeRun(runId, 3, db);
-    const w = appState.config.game.presets.normal.scoring;
-    const expected =
-      60 * w.pointsPerFloor + 50 * w.pointsPerSecondSurvived + 3 * w.pointsPerCorrectAnswer;
-    expect(result).toEqual({ runId, correct: 3, score: expected, tier: 'badge' });
-    expect(getRun(runId, db)).toMatchObject({ correct: 3, score: expected, tier: 'badge' });
-    expect(finalizeRun(runId, 0, db)).toEqual(result);
+    const w = scoring();
+    const expected = 60 * w.pointsPerFloor + 50 * w.pointsPerSecondSurvived;
+    const result = finalizeRun(runId, db);
+    expect(result).toEqual({ runId, correct: 0, score: expected, tier: 'badge' });
+    expect(getRun(runId, db)).toMatchObject({ revivalCorrect: null, score: expected });
+    expect(finalizeRun(runId, db)).toEqual(result);
+  });
+
+  it('plush needs a correct revival answer', async () => {
+    const { runId } = (await start('client-1')).json<StartRunResponse>();
+    answerRevival(runId, true);
+    clock += 60_000;
+    const floors = maxPlausibleFloors(60_000, appState.config.game.presets.normal);
+    const body = { floors, misTaps: 4, missedWindows: 0, durationMs: 60_000 };
+    const response = (await finish(runId, body)).json<FinishRunResponse>();
+    const plush = appState.config.event.tiers.plush;
+    expect(response.score).toBeGreaterThanOrEqual(plush.minScore);
+    expect(response.tier).toBe('plush');
   });
 
   it('refuses unknown and unfinished runs', async () => {
-    expect(() => finalizeRun('nope', 1, db)).toThrow(/not found/);
+    expect(() => finalizeRun('nope', db)).toThrow(/not found/);
     const { runId } = (await start('client-1')).json<StartRunResponse>();
-    expect(() => finalizeRun(runId, 1, db)).toThrow(/not finished/);
+    expect(() => finalizeRun(runId, db)).toThrow(/not finished/);
+  });
+});
+
+describe('revival helpers', () => {
+  it('setRevivalQuestion keeps the first question', async () => {
+    const { runId } = (await start('client-1')).json<StartRunResponse>();
+    expect(getRevival(runId, db)).toBeNull();
+    expect(setRevivalQuestion(runId, 'q2', db)).toBe('q2');
+    expect(setRevivalQuestion(runId, 'q3', db)).toBe('q2');
+    expect(getRevival(runId, db)).toEqual({
+      questionId: 'q2',
+      answer: null,
+      correct: null,
+      answeredAt: null,
+    });
+  });
+
+  it('recordRevivalAnswer writes only once', async () => {
+    const { runId } = (await start('client-1')).json<StartRunResponse>();
+    setRevivalQuestion(runId, 'q1', db);
+    const first = recordRevivalAnswer(runId, 2, true, db, 5000);
+    expect(first).toEqual({ questionId: 'q1', answer: 2, correct: 1, answeredAt: 5000 });
+    expect(recordRevivalAnswer(runId, 0, false, db, 6000)).toEqual(first);
+  });
+
+  it('recordRevivalAnswer refuses a finished run, an unknown run and a run without question', async () => {
+    const runId = await playRun('client-1', 'player1', 10);
+    expect(() => recordRevivalAnswer(runId, 0, true, db)).toThrow(
+      expect.objectContaining({ code: 'finished' }),
+    );
+    expect(() => recordRevivalAnswer('nope', 0, true, db)).toThrow(
+      expect.objectContaining({ code: 'not_found' }),
+    );
+    const fresh = (await start('client-2', 'player2')).json<StartRunResponse>();
+    expect(() => recordRevivalAnswer(fresh.runId, 0, true, db)).toThrow(
+      expect.objectContaining({ code: 'conflict' }),
+    );
   });
 });
 
@@ -269,7 +423,6 @@ describe('WS /ws/board', () => {
 describe('persistence', () => {
   it('keeps runs after the database is closed and reopened', async () => {
     const runId = await playRun('client-1', 'survivor', 25);
-    finalizeRun(runId, 2, db);
     const before = getRun(runId, db);
     await app.close();
     db.close();
