@@ -260,8 +260,9 @@ describe('POST /api/run/:id/finish', () => {
 
   it('accepts a run that reached maxRunMs with hearts left', async () => {
     const { runId } = (await start('client-1')).json<StartRunResponse>();
-    clock += 61_000;
     const maxRunMs = appState.config.game.presets.normal.maxRunMs;
+    // The server's own clock must have seen the whole run (maxRunMs can be long: 15 min).
+    clock += maxRunMs + 1000;
     const body = { floors: 50, misTaps: 0, missedWindows: 1, durationMs: maxRunMs - 1000 };
     const response = await finish(runId, body);
     expect(response.statusCode).toBe(200);
@@ -270,8 +271,9 @@ describe('POST /api/run/:id/finish', () => {
 
   it('rejects a run with hearts left that did not reach maxRunMs', async () => {
     const { runId } = (await start('client-1')).json<StartRunResponse>();
-    clock += 61_000;
     const maxRunMs = appState.config.game.presets.normal.maxRunMs;
+    // The server's own clock must have seen the whole run (maxRunMs can be long: 15 min).
+    clock += maxRunMs + 1000;
     const body = { floors: 50, misTaps: 0, missedWindows: 1, durationMs: maxRunMs - 1001 };
     const response = await finish(runId, body);
     expect(response.statusCode).toBe(422);
