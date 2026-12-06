@@ -25,6 +25,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  */
 export function startRunWithRetry(
   nickname: string,
+  email: string,
   clientRunId: string,
   onStatus: (status: StartStatus) => void,
 ): StartAttempt {
@@ -33,7 +34,7 @@ export function startRunWithRetry(
     for (let attempt = 0; ; attempt++) {
       onStatus(attempt === 0 ? 'connecting' : 'retrying');
       try {
-        return await api.startRun({ clientRunId, nickname });
+        return await api.startRun({ clientRunId, nickname, email });
       } catch (error) {
         const retryable = !(error instanceof ApiRequestError) || error.retryable;
         if (!retryable || cancelled) throw error;
