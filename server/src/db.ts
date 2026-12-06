@@ -36,18 +36,53 @@ export interface RunRow {
   started_at: number;
   finished_at: number | null;
   floors: number;
+  /** v1 column, no longer written (contract v2). */
   burnouts: number;
   survival_ms: number;
+  /** Copy of revival_correct (NULL -> 0) made by finalizeRun. */
   correct: number | null;
   score: number;
   tier: Tier | null;
   prize_claimed: number;
   hidden: number;
   preset: PresetName;
+  boosts: number;
+  mis_taps: number;
+  missed_windows: number;
+  hearts_lost: number;
+  revival_question_id: string | null;
+  revival_answer: number | null;
+  revival_correct: 0 | 1 | null;
+  revival_answered_at: number | null;
 }
 
-/** Each entry runs once, in order. Only ever append new entries; never edit old ones. */
-const MIGRATIONS: string[] = [
+/** Columns added by contract v2 (hearts + revival). Nothing is dropped. */
+const V2_COLUMNS: Record<string, string> = {
+  boosts: 'INTEGER NOT NULL DEFAULT 0',
+  mis_taps: 'INTEGER NOT NULL DEFAULT 0',
+  missed_windows: 'INTEGER NOT NULL DEFAULT 0',
+  hearts_lost: 'INTEGER NOT NULL DEFAULT 0',
+  revival_question_id: 'TEXT',
+  revival_answer: 'INTEGER',
+  revival_correct: 'INTEGER',
+  revival_answered_at: 'INTEGER',
+};
+
+/** Adds each missing column, so it is safe even if one was already added by hand. */
+function addMissingColumns(db: Db, table: string, columns: Record<string, string>): void {
+  const existing = new Set(
+    (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name),
+  );
+  for (const [name, type] of Object.entries(columns)) {
+    if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
+}
+
+/**
+ * Each entry runs once, in order (tracked with PRAGMA user_version).
+ * Only ever append new entries; never edit old ones.
+ */
+const MIGRATIONS: Array<string | ((db: Db) => void)> = [
   `
   CREATE TABLE events (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,6 +121,8 @@ const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN preset TEXT NOT NULL DEFAULT 'normal';
   CREATE INDEX runs_event_finished ON runs(event_id, finished_at DESC);
   `,
+  // Contract v2: hearts + revival. Additive only; the old burnouts column stays.
+  (db) => addMissingColumns(db, 'runs', V2_COLUMNS),
 ];
 
 /** Opens (and migrates) a database. Pass ':memory:' in tests. */
@@ -100,8 +137,10 @@ export function openDb(file: string): Db {
 function migrate(db: Db): void {
   const current = db.pragma('user_version', { simple: true }) as number;
   for (let version = current; version < MIGRATIONS.length; version++) {
+    const migration = MIGRATIONS[version]!;
     db.transaction(() => {
-      db.exec(MIGRATIONS[version]!);
+      if (typeof migration === 'string') db.exec(migration);
+      else migration(db);
       db.pragma(`user_version = ${version + 1}`);
     })();
   }
@@ -136,13 +175,26 @@ function prepareStatements(db: Db) {
     runByClientRunId: db.prepare('SELECT * FROM runs WHERE client_run_id = ?'),
     finishRun: db.prepare(
       `UPDATE runs
-       SET finished_at = @finishedAt, floors = @floors, burnouts = @burnouts,
-           survival_ms = @survivalMs, score = @score
+       SET finished_at = @finishedAt, floors = @floors, boosts = @boosts, mis_taps = @misTaps,
+           missed_windows = @missedWindows, hearts_lost = @heartsLost, survival_ms = @survivalMs
        WHERE id = @id AND finished_at IS NULL`,
     ),
     finalizeRun: db.prepare(
-      `UPDATE runs SET correct = @correct, score = @score, tier = @tier
-       WHERE id = @id AND correct IS NULL`,
+      `UPDATE runs SET correct = @correct, score = @score, tier = @tier WHERE id = @id`,
+    ),
+    setRevivalQuestion: db.prepare(
+      `UPDATE runs SET revival_question_id = ? WHERE id = ? AND revival_question_id IS NULL`,
+    ),
+    recordRevivalAnswer: db.prepare(
+      `UPDATE runs
+       SET revival_answer = @answer, revival_correct = @correct, revival_answered_at = @answeredAt
+       WHERE id = @id AND revival_answered_at IS NULL AND finished_at IS NULL`,
+    ),
+    // Same order as topRuns: higher score first, earlier finish wins a tie.
+    rankOf: db.prepare(
+      `SELECT COUNT(*) + 1 AS rank FROM runs
+       WHERE event_id = @eventId AND hidden = 0 AND finished_at IS NOT NULL AND id != @id
+         AND (score > @score OR (score = @score AND finished_at < @finishedAt))`,
     ),
     topRuns: db.prepare(
       `SELECT * FROM runs
@@ -203,9 +255,12 @@ export function toRun(row: RunRow): Run {
     startedAt: row.started_at,
     finishedAt: row.finished_at,
     floors: row.floors,
-    burnouts: row.burnouts,
+    boosts: row.boosts,
+    misTaps: row.mis_taps,
+    missedWindows: row.missed_windows,
+    heartsLost: row.hearts_lost,
     survivalMs: row.survival_ms,
-    correct: row.correct,
+    revivalCorrect: row.revival_correct,
     score: row.score,
     tier: row.tier,
     prizeClaimed: row.prize_claimed === 1,
@@ -243,16 +298,19 @@ export function createRunOnce(run: NewRun, db: Db = getDb()): RunRow {
   return s.runByClientRunId.get(run.clientRunId) as RunRow;
 }
 
+/** What the finish route stores. Score and tier come later, from finalizeRun. */
 export interface RunResult {
   floors: number;
-  burnouts: number;
+  boosts: number;
+  misTaps: number;
+  missedWindows: number;
+  heartsLost: number;
+  /** Active play time (durationMs from the client). */
   survivalMs: number;
-  /** Score before the quiz bonus. */
-  score: number;
 }
 
 /**
- * Stores the result of an unfinished run. If the run is already finished nothing changes
+ * Stores the summary of an unfinished run. If the run is already finished nothing changes
  * (idempotent). Returns the stored row, or undefined if the run does not exist.
  */
 export function finishRunOnce(
@@ -269,7 +327,7 @@ export function finishRunOnce(
 
 export class RunStateError extends Error {
   constructor(
-    readonly code: 'not_found' | 'conflict',
+    readonly code: 'not_found' | 'conflict' | 'finished',
     message: string,
   ) {
     super(message);
@@ -278,8 +336,9 @@ export class RunStateError extends Error {
 
 export interface FinalizeResult {
   runId: string;
+  /** 0 or 1: revival_correct with NULL counted as 0. */
   correct: number;
-  /** Final score including the quiz bonus. */
+  /** Final score including the revival bonus. */
   score: number;
   tier: Tier | null;
 }
@@ -290,15 +349,15 @@ export interface ScoringConfig {
 }
 
 /**
- * Called by the quiz route: stores the number of correct answers and the final score and tier,
- * computed with shared/scoring.ts, in one transaction. Then tells the board to refresh.
+ * Called by the finish route after the summary is stored: copies revival_correct into correct
+ * (NULL -> 0) and computes score and tier with shared/scoring.ts, in one transaction,
+ * using the preset the run started with. Then tells the board to refresh.
  *
- * Idempotent: if the run already has a quiz result, the stored result is returned unchanged.
+ * Idempotent: the inputs cannot change after finish, so a second call gives the same result.
  * Throws RunStateError('not_found') for an unknown run and ('conflict') for an unfinished run.
  */
 export function finalizeRun(
   runId: string,
-  correct: number,
   db: Db = getDb(),
   config: ScoringConfig = appState.config,
 ): FinalizeResult {
@@ -306,29 +365,97 @@ export function finalizeRun(
     const row = getRunRow(runId, db);
     if (!row) throw new RunStateError('not_found', 'Run not found');
     if (row.finished_at === null) throw new RunStateError('conflict', 'Run is not finished yet');
-    if (row.correct !== null) return { result: toFinalizeResult(row), changed: false };
 
+    const correct = row.revival_correct ?? 0;
     const preset = config.game.presets[row.preset];
-    const safeCorrect = Math.max(0, Math.floor(correct));
     const score = computeScore(
-      {
-        floors: row.floors,
-        burnouts: row.burnouts,
-        survivalMs: row.survival_ms,
-        correct: safeCorrect,
-      },
+      { floors: row.floors, survivalMs: row.survival_ms, revivalCorrect: row.revival_correct },
       preset,
     );
-    const tier = computeTier(score, safeCorrect, config.event);
-    stmts(db).finalizeRun.run({ id: runId, correct: safeCorrect, score, tier });
-    return { result: { runId, correct: safeCorrect, score, tier }, changed: true };
+    const tier = computeTier(score, correct, config.event);
+    const isSame = row.correct === correct && row.score === score && row.tier === tier;
+    if (!isSame) stmts(db).finalizeRun.run({ id: runId, correct, score, tier });
+    return { result: { runId, correct, score, tier }, changed: !isSame };
   })();
   if (changed) notifyBoard();
   return result;
 }
 
-function toFinalizeResult(row: RunRow): FinalizeResult {
-  return { runId: row.id, correct: row.correct ?? 0, score: row.score, tier: row.tier };
+/** 1-based place of a finished run on its event's board (hidden runs are not counted). */
+export function getRank(row: RunRow, db: Db = getDb()): number {
+  const found = stmts(db).rankOf.get({
+    eventId: row.event_id,
+    id: row.id,
+    score: row.score,
+    finishedAt: row.finished_at ?? row.started_at,
+  }) as { rank: number };
+  return found.rank;
+}
+
+// ---- Revival (used by the quiz session in server/src/routes/quiz.ts) ----
+
+export interface RevivalRecord {
+  questionId: string;
+  /** The chosen option index, or null if not answered yet. */
+  answer: number | null;
+  correct: 0 | 1 | null;
+  answeredAt: number | null;
+}
+
+function toRevivalRecord(row: RunRow): RevivalRecord | null {
+  if (row.revival_question_id === null) return null;
+  return {
+    questionId: row.revival_question_id,
+    answer: row.revival_answer,
+    correct: row.revival_correct,
+    answeredAt: row.revival_answered_at,
+  };
+}
+
+/**
+ * Picks the run's revival question once: sets it only if the run has none yet, so a
+ * repeated GET (prefetch, reload) always gets the same question. Returns the stored id.
+ */
+export function setRevivalQuestion(runId: string, questionId: string, db: Db = getDb()): string {
+  stmts(db).setRevivalQuestion.run(questionId, runId);
+  const row = getRunRow(runId, db);
+  if (!row) throw new RunStateError('not_found', 'Run not found');
+  return row.revival_question_id!;
+}
+
+/** The run's revival question and answer, or null if no question was picked (or no run). */
+export function getRevival(runId: string, db: Db = getDb()): RevivalRecord | null {
+  const row = getRunRow(runId, db);
+  return row ? toRevivalRecord(row) : null;
+}
+
+/**
+ * Records the revival answer once (the route grades it; `correct` true grants +1 heart).
+ * A repeated call returns the first record unchanged. Throws RunStateError: 'not_found',
+ * 'finished' (the run already ended) or 'conflict' (no question was picked yet).
+ */
+export function recordRevivalAnswer(
+  runId: string,
+  answerIndex: number,
+  correct: boolean,
+  db: Db = getDb(),
+  now: number = Date.now(),
+): RevivalRecord {
+  return db.transaction(() => {
+    const row = getRunRow(runId, db);
+    if (!row) throw new RunStateError('not_found', 'Run not found');
+    if (row.finished_at !== null) throw new RunStateError('finished', 'Run is already finished');
+    if (row.revival_question_id === null) {
+      throw new RunStateError('conflict', 'No revival question for this run');
+    }
+    stmts(db).recordRevivalAnswer.run({
+      id: runId,
+      answer: answerIndex,
+      correct: correct ? 1 : 0,
+      answeredAt: now,
+    });
+    return toRevivalRecord(getRunRow(runId, db)!)!;
+  })();
 }
 
 // ---- Board queries ----
