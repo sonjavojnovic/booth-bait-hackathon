@@ -1,0 +1,139 @@
+// Pure logic for the results screen: input parsing, the saving -> shown state machine
+// and the text the screen shows. No DOM here, so it is easy to test.
+
+import type { FinishRunRequest, FinishRunResponse, Tier } from '@allnighter/shared';
+
+/** What the game passes to router.go('results', ...). */
+export interface ResultsInput {
+  runId: string;
+  clientRunId: string;
+  summary: Omit<FinishRunRequest, 'clientRunId'>;
+}
+
+const SUMMARY_FIELDS = ['floors', 'boosts', 'misTaps', 'missedWindows', 'durationMs'] as const;
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** Checks the data from the game; null means "start over at the intro". */
+export function parseResultsInput(data: unknown): ResultsInput | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const { runId, clientRunId, summary } = data as Record<string, unknown>;
+  if (typeof runId !== 'string' || runId === '') return null;
+  if (typeof clientRunId !== 'string' || clientRunId === '') return null;
+  if (typeof summary !== 'object' || summary === null) return null;
+  const s = summary as Record<string, unknown>;
+  if (!SUMMARY_FIELDS.every((field) => isCount(s[field]))) return null;
+  return {
+    runId,
+    clientRunId,
+    summary: {
+      floors: s.floors as number,
+      boosts: s.boosts as number,
+      misTaps: s.misTaps as number,
+      missedWindows: s.missedWindows as number,
+      durationMs: s.durationMs as number,
+    },
+  };
+}
+
+/** The body for POST /api/run/:id/finish. Same clientRunId every retry (idempotent). */
+export function finishBody(input: ResultsInput): FinishRunRequest {
+  return { clientRunId: input.clientRunId, ...input.summary };
+}
+
+// ---- State machine ----
+
+export type ResultsState =
+  /** Waiting for the server; `failures` counts failed tries so far. */
+  | { kind: 'saving'; failures: number }
+  | { kind: 'shown'; result: FinishRunResponse }
+  /** The server said the run is impossible (422). */
+  | { kind: 'rejected' }
+  /** The server can't take this run (unknown run, bad data): retrying won't help. */
+  | { kind: 'lost' };
+
+export const INITIAL_RESULTS_STATE: ResultsState = { kind: 'saving', failures: 0 };
+
+export function onFinishSuccess(state: ResultsState, result: FinishRunResponse): ResultsState {
+  return state.kind === 'saving' ? { kind: 'shown', result } : state;
+}
+
+/**
+ * `status` is the HTTP status, or 0 for a network error or timeout.
+ * Retryable failures stay in 'saving' (we keep trying forever, never lose the screen).
+ */
+export function onFinishError(state: ResultsState, status: number): ResultsState {
+  if (state.kind !== 'saving') return state;
+  if (status === 422) return { kind: 'rejected' };
+  if (status === 0 || status === 429 || status >= 500) {
+    return { kind: 'saving', failures: state.failures + 1 };
+  }
+  return { kind: 'lost' };
+}
+
+export function isSaving(state: ResultsState): boolean {
+  return state.kind === 'saving';
+}
+
+export function savingMessage(failures: number): string {
+  return failures === 0 ? 'Saving your score...' : 'Weak signal, still saving your score...';
+}
+
+// ---- What the screen shows ----
+
+export interface TierCard {
+  /** CSS suffix: anq-tier-<className>. */
+  className: Tier | 'none';
+  title: string;
+  label: string;
+}
+
+export interface ResultsView {
+  banner: string | null;
+  score: string;
+  survival: string;
+  floors: string;
+  revival: string;
+  rank: string;
+  card: TierCard;
+  shortCode: string;
+}
+
+/** 42_350 -> "42.3 s" */
+export function formatSurvival(ms: number): string {
+  return `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
+}
+
+export function revivalLabel(revivalCorrect: 0 | 1 | null): string {
+  if (revivalCorrect === 1) return 'Yes';
+  if (revivalCorrect === 0) return 'No';
+  return 'Not answered';
+}
+
+/** First 6 letters/digits of the run id, upper case, so staff can find the run in /admin. */
+export function shortCode(runId: string): string {
+  return runId
+    .replace(/[^a-z0-9]/gi, '')
+    .slice(0, 6)
+    .toUpperCase();
+}
+
+const TIER_TITLES: Record<Tier, string> = { sticker: 'Sticker', badge: 'Badge', plush: 'Plush' };
+
+export function tierCard(tier: Tier | null): TierCard {
+  if (!tier) return { className: 'none', title: 'No prize yet', label: 'Play again to win merch' };
+  return { className: tier, title: TIER_TITLES[tier], label: 'You won a' };
+}
+
+export function buildResultsView(runId: string, result: FinishRunResponse): ResultsView {
+  return {
+    banner: result.isLeader ? "You're #1 tonight!" : null,
+    score: String(result.score),
+    survival: formatSurvival(result.survivalMs),
+    floors: String(result.floors),
+    revival: revivalLabel(result.revivalCorrect),
+    rank: `#${result.rank}`,
+    card: tierCard(result.tier),
+    shortCode: shortCode(runId),
+  };
+}
