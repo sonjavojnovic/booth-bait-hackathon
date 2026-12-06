@@ -1,6 +1,7 @@
-// Visual juice: sparkles, smoke puffs, pop-up texts and screen shake.
-// Effects live in "building space": their y moves with the building as the camera climbs.
-// screenY = y + climb * FLOOR_HEIGHT.
+// Visual juice: sparkles, smoke puffs, pop-up texts, red X marks and screen shake.
+// Most effects live in "building space": their y moves with the building as the camera
+// climbs (screenY = y + climb * FLOOR_HEIGHT). Pass climb = null to pin one to the screen,
+// for example the puff at the bottom edge where a missed window left the frame.
 
 import { drawText } from './font';
 import { FLOOR_HEIGHT } from './layout';
@@ -17,6 +18,8 @@ interface Particle {
   size: number;
   /** Smoke grows and drifts up; sparkles fall with gravity. */
   kind: 'sparkle' | 'smoke';
+  /** Pinned to the screen instead of the building. */
+  fixed: boolean;
 }
 
 interface PopText {
@@ -26,24 +29,45 @@ interface PopText {
   ageMs: number;
   lifeMs: number;
   color: string;
+  fixed: boolean;
 }
+
+/** Red X drawn on the screen where a missed window left the frame. */
+interface CrossMark {
+  x: number;
+  y: number;
+  ageMs: number;
+}
+
+const CROSS_MS = 900;
 
 export interface Effects {
   particles: Particle[];
   pops: PopText[];
+  crosses: CrossMark[];
   shakeMs: number;
   shakePower: number;
-  /** Red flash on burnout, 0..1. */
+  /** Red screen flash when a heart is lost, 0..1. */
   flash: number;
+  /** The HUD hearts wobble while this is above 0. */
+  heartShakeMs: number;
 }
 
 export function createEffects(): Effects {
-  return { particles: [], pops: [], shakeMs: 0, shakePower: 0, flash: 0 };
+  return {
+    particles: [],
+    pops: [],
+    crosses: [],
+    shakeMs: 0,
+    shakePower: 0,
+    flash: 0,
+    heartShakeMs: 0,
+  };
 }
 
-/** Converts a screen y at the given climb into building space. */
-export function toBuildingY(screenY: number, climb: number): number {
-  return screenY - climb * FLOOR_HEIGHT;
+/** Converts a screen y at the given climb into building space; null keeps screen space. */
+export function toBuildingY(screenY: number, climb: number | null): number {
+  return climb === null ? screenY : screenY - climb * FLOOR_HEIGHT;
 }
 
 export function sparkleBurst(fx: Effects, x: number, screenY: number, climb: number): void {
@@ -61,11 +85,12 @@ export function sparkleBurst(fx: Effects, x: number, screenY: number, climb: num
       color: i % 3 === 0 ? PALETTE.sparkleAlt : PALETTE.sparkle,
       size: Math.random() < 0.3 ? 2 : 1,
       kind: 'sparkle',
+      fixed: false,
     });
   }
 }
 
-export function smokePuff(fx: Effects, x: number, screenY: number, climb: number): void {
+export function smokePuff(fx: Effects, x: number, screenY: number, climb: number | null): void {
   const y = toBuildingY(screenY, climb);
   for (let i = 0; i < 6; i++) {
     fx.particles.push({
@@ -78,6 +103,7 @@ export function smokePuff(fx: Effects, x: number, screenY: number, climb: number
       color: i % 2 === 0 ? PALETTE.smoke : PALETTE.smokeLight,
       size: 2 + Math.floor(Math.random() * 2),
       kind: 'smoke',
+      fixed: climb === null,
     });
   }
 }
@@ -87,10 +113,21 @@ export function popText(
   text: string,
   x: number,
   screenY: number,
-  climb: number,
+  climb: number | null,
   color: string = PALETTE.sparkleAlt,
 ): void {
-  fx.pops.push({ text, x, y: toBuildingY(screenY, climb), ageMs: 0, lifeMs: 700, color });
+  const y = toBuildingY(screenY, climb);
+  fx.pops.push({ text, x, y, ageMs: 0, lifeMs: 700, color, fixed: climb === null });
+}
+
+/** A red X pinned to the screen, for a lit window that left the frame untapped. */
+export function crossMark(fx: Effects, x: number, screenY: number): void {
+  fx.crosses.push({ x, y: screenY, ageMs: 0 });
+}
+
+/** Shakes the HUD hearts after one is lost. */
+export function heartShake(fx: Effects): void {
+  fx.heartShakeMs = 450;
 }
 
 export function shake(fx: Effects, power: number, ms: number): void {
@@ -110,6 +147,9 @@ export function updateEffects(fx: Effects, dtMs: number): void {
   fx.particles = fx.particles.filter((p) => p.ageMs < p.lifeMs);
   for (const t of fx.pops) t.ageMs += dtMs;
   fx.pops = fx.pops.filter((t) => t.ageMs < t.lifeMs);
+  for (const c of fx.crosses) c.ageMs += dtMs;
+  fx.crosses = fx.crosses.filter((c) => c.ageMs < CROSS_MS);
+  fx.heartShakeMs = Math.max(0, fx.heartShakeMs - dtMs);
   fx.shakeMs = Math.max(0, fx.shakeMs - dtMs);
   if (fx.shakeMs === 0) fx.shakePower = 0;
   fx.flash = Math.max(0, fx.flash - dt * 3);
@@ -132,7 +172,8 @@ export function drawEffects(ctx: CanvasRenderingContext2D, fx: Effects, climb: n
     const size = p.kind === 'smoke' ? p.size + Math.floor(t * 3) : p.size;
     ctx.globalAlpha = p.kind === 'smoke' ? 0.85 * (1 - t) : t > 0.7 ? 0.5 : 1;
     ctx.fillStyle = p.color;
-    ctx.fillRect(Math.round(p.x - size / 2), Math.round(p.y + offset - size / 2), size, size);
+    const y = p.y + (p.fixed ? 0 : offset);
+    ctx.fillRect(Math.round(p.x - size / 2), Math.round(y - size / 2), size, size);
   }
   ctx.globalAlpha = 1;
   for (const pop of fx.pops) {
@@ -140,10 +181,28 @@ export function drawEffects(ctx: CanvasRenderingContext2D, fx: Effects, climb: n
     const rise = Math.round(14 * Math.sqrt(t));
     // Blink out at the end instead of fading: reads better in pixel art.
     if (t > 0.75 && Math.floor(pop.ageMs / 60) % 2 === 0) continue;
-    drawText(ctx, pop.text, pop.x, pop.y + offset - rise, {
+    drawText(ctx, pop.text, pop.x, pop.y + (pop.fixed ? 0 : offset) - rise, {
       color: pop.color,
       align: 'center',
       shadow: PALETTE.textShadow,
     });
+  }
+  for (const c of fx.crosses) drawCross(ctx, c);
+}
+
+function drawCross(ctx: CanvasRenderingContext2D, c: CrossMark): void {
+  // Blink in the last third, like the pop texts.
+  if (c.ageMs > CROSS_MS * 0.66 && Math.floor(c.ageMs / 80) % 2 === 0) return;
+  const x = Math.round(c.x) - 6;
+  const y = Math.round(c.y) - 6;
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = PALETTE.windowFrame;
+    ctx.fillRect(x + i - 1, y + i, 4, 1);
+    ctx.fillRect(x + i - 1, y + 11 - i, 4, 1);
+  }
+  ctx.fillStyle = PALETTE.burnX;
+  for (let i = 0; i < 12; i++) {
+    ctx.fillRect(x + i, y + i, 2, 1);
+    ctx.fillRect(x + i, y + 11 - i, 2, 1);
   }
 }

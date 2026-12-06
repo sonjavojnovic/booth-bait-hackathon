@@ -1,133 +1,239 @@
-import { maxPlausibleFloors, type DifficultyPreset } from '@allnighter/shared';
+import { maxPlausibleFloors } from '@allnighter/shared';
 import { describe, expect, it } from 'vitest';
-import { windowRect } from '../layout';
-import { TUNING } from '../logic';
+import { GAME_HEIGHT } from '../../canvas';
 import {
-  boostWindow,
+  FLOOR_HEIGHT,
+  hasLeftFrame,
+  HUD_HEIGHT,
+  windowKey,
+  windowRect,
+  WINDOW_HEIGHT,
+} from '../layout';
+import { heartsLost, TUNING } from '../logic';
+import {
+  canRevive,
   createWorld,
+  endRun,
   floorsReached,
-  litWindows,
+  planOf,
+  revive,
+  runSummary,
   stepWorld,
   tapAt,
+  tapWindow,
+  useRevival,
+  windowState,
   type World,
   type WorldEvent,
 } from '../world';
-
-const preset: DifficultyPreset = {
-  climbSpeedStart: 1,
-  climbAcceleration: 0.03,
-  windowLitIntervalMs: 900,
-  burnoutMs: 2200,
-  maxBurnouts: 4,
-  maxRunMs: 60000,
-  scoring: {
-    pointsPerFloor: 10,
-    pointsPerSecondSurvived: 2,
-    burnoutPenalty: 20,
-    pointsPerCorrectAnswer: 100,
-  },
-};
+import { playWithBot, NOVICE, SKILLED } from './bot';
+import { TEST_PRESET as preset } from './fixtures';
 
 const STEP = 1000 / 60;
 
 function runFor(world: World, ms: number): WorldEvent[] {
   const events: WorldEvent[] = [];
-  for (let t = 0; t < ms && !world.over; t += STEP) events.push(...stepWorld(world, STEP));
+  for (let t = 0; t < ms && world.phase === 'playing'; t += STEP) {
+    events.push(...stepWorld(world, STEP));
+  }
   return events;
 }
 
-/** Steps until the first window lights up. */
-function untilFirstLit(world: World): void {
-  while (litWindows(world).length === 0) stepWorld(world, STEP);
+/** First window in `state` that is fully on screen, with its tap point. */
+function findWindow(world: World, state: 'lit' | 'dark') {
+  for (let floor = 1; floor < 40; floor++) {
+    const { count } = planOf(world, floor);
+    for (let index = 0; index < count; index++) {
+      const r = windowRect(count, floor, index, world.climb);
+      const onScreen = r.y > HUD_HEIGHT && r.y + r.h < GAME_HEIGHT;
+      if (onScreen && windowState(world, floor, index) === state) {
+        return { floor, index, x: r.x + r.w / 2, y: r.y + r.h / 2 };
+      }
+    }
+  }
+  throw new Error(`no ${state} window on screen`);
 }
 
-describe('world', () => {
-  it('lights the first window after firstSpawnMs', () => {
-    const world = createWorld(1, preset);
-    runFor(world, TUNING.firstSpawnMs - 50);
-    expect(litWindows(world)).toHaveLength(0);
-    runFor(world, 100);
-    expect(litWindows(world)).toHaveLength(1);
+describe('taps', () => {
+  it('a lit window gives an Air boost and becomes boosted', () => {
+    const world = createWorld(7, preset);
+    const w = findWindow(world, 'lit');
+    const events = tapAt(world, w.x, w.y);
+    expect(events).toEqual([{ type: 'boost', ref: { floor: w.floor, index: w.index } }]);
+    expect(world.boosts).toBe(1);
+    expect(world.hearts).toBe(preset.maxHearts);
+    expect(windowState(world, w.floor, w.index)).toBe('boosted');
   });
 
+  it('a dark window costs one heart and counts a misTap', () => {
+    const world = createWorld(7, preset);
+    const w = findWindow(world, 'dark');
+    const events = tapAt(world, w.x, w.y);
+    expect(events.map((e) => e.type)).toEqual(['misTap']);
+    expect(world.hearts).toBe(preset.maxHearts - 1);
+    expect(world.misTaps).toBe(1);
+    expect(world.marks.get(windowKey(w.floor, w.index))?.misTapAtMs).toBe(world.timeMs);
+  });
+
+  it('an already boosted window costs a heart, but not a quick double tap', () => {
+    const world = createWorld(7, preset);
+    const w = findWindow(world, 'lit');
+    tapWindow(world, w);
+    expect(tapWindow(world, w)).toEqual([]); // finger bounce
+    expect(world.hearts).toBe(preset.maxHearts);
+    runFor(world, TUNING.doubleTapGraceMs + 50);
+    expect(tapWindow(world, w).map((e) => e.type)).toEqual(['misTap']);
+    expect(world.hearts).toBe(preset.maxHearts - 1);
+    expect(world.boosts).toBe(1);
+  });
+
+  it('a tap on the wall, the sky or the HUD does nothing', () => {
+    const world = createWorld(7, preset);
+    const w = findWindow(world, 'dark');
+    const wallY = w.y - WINDOW_HEIGHT / 2 + WINDOW_HEIGHT + (FLOOR_HEIGHT - WINDOW_HEIGHT) / 2;
+    expect(tapAt(world, w.x, wallY)).toEqual([]);
+    expect(tapAt(world, 2, 150)).toEqual([]);
+    expect(tapAt(world, 90, 5)).toEqual([]);
+    expect(world.hearts).toBe(preset.maxHearts);
+    expect(world.misTaps).toBe(0);
+  });
+});
+
+describe('windows leaving the frame', () => {
+  it('a lit, untapped window costs exactly one heart once it has fully left', () => {
+    const world = createWorld(3, { ...preset, maxHearts: 1000 });
+    const first = findWindow(world, 'lit');
+    while (!hasLeftFrame(first.floor, world.climb)) {
+      stepWorld(world, STEP);
+      if (!hasLeftFrame(first.floor, world.climb)) {
+        expect(windowState(world, first.floor, first.index)).toBe('lit');
+      }
+    }
+    expect(windowState(world, first.floor, first.index)).toBe('missed');
+
+    const events = runFor(world, 30_000);
+    const missed = events.filter((e) => e.type === 'missed');
+    const keys = new Set(
+      missed.map((e) => (e.type === 'missed' ? windowKey(e.ref.floor, e.ref.index) : '')),
+    );
+    expect(keys.size).toBe(missed.length); // never twice for the same window
+    expect(world.missedWindows).toBe(world.preset.maxHearts - world.hearts);
+  });
+
+  it('a boosted window that leaves costs nothing', () => {
+    const world = createWorld(3, { ...preset, maxHearts: 1000 });
+    const w = findWindow(world, 'lit');
+    tapWindow(world, w);
+    while (!hasLeftFrame(w.floor, world.climb)) stepWorld(world, STEP);
+    expect(windowState(world, w.floor, w.index)).toBe('boosted');
+  });
+
+  it('hearts never go below 0, even when many windows leave in one step', () => {
+    const world = createWorld(3, preset);
+    const events = stepWorld(world, 20_000);
+    expect(world.hearts).toBe(0);
+    expect(world.missedWindows).toBe(preset.maxHearts);
+    expect(events.filter((e) => e.type === 'outOfHearts')).toHaveLength(1);
+  });
+});
+
+describe('hearts and revival', () => {
+  it('nobody taps: the world goes down after exactly maxHearts lost', () => {
+    const world = createWorld(3, preset);
+    const events = runFor(world, 60_000);
+    expect(world.phase).toBe('down');
+    expect(world.hearts).toBe(0);
+    expect(heartsLost(runSummary(world))).toBe(preset.maxHearts);
+    expect(events.at(-1)).toEqual({ type: 'outOfHearts' });
+  });
+
+  it('durationMs excludes the pause: nothing moves while the world is down', () => {
+    const world = createWorld(3, preset);
+    runFor(world, 60_000);
+    const { timeMs, climb } = world;
+    expect(stepWorld(world, 5000)).toEqual([]);
+    expect(tapAt(world, 90, 150)).toEqual([]);
+    expect(world.timeMs).toBe(timeMs);
+    expect(world.climb).toBe(climb);
+    expect(runSummary(world).durationMs).toBe(Math.round(timeMs));
+  });
+
+  it('a correct answer gives one heart back and play continues', () => {
+    const world = createWorld(3, preset);
+    runFor(world, 60_000);
+    expect(useRevival(world)).toBe(true);
+    revive(world);
+    expect(world.phase).toBe('playing');
+    expect(world.hearts).toBe(1);
+    expect(world.heartsGranted).toBe(1);
+  });
+
+  it('the revival is used at most once per run', () => {
+    const world = createWorld(3, preset);
+    runFor(world, 60_000);
+    useRevival(world);
+    revive(world);
+    runFor(world, 60_000);
+    expect(world.phase).toBe('down');
+    expect(canRevive(world)).toBe(false);
+    expect(useRevival(world)).toBe(false);
+    expect(world.revivalsUsed).toBe(1);
+    endRun(world);
+    expect(world.over).toBe('hearts');
+    expect(heartsLost(runSummary(world))).toBe(preset.maxHearts + 1);
+  });
+
+  it('windows leaving right after a revival cost no heart (grace)', () => {
+    const world = createWorld(3, preset);
+    runFor(world, 60_000);
+    useRevival(world);
+    revive(world);
+    const lostBefore = heartsLost(runSummary(world));
+    runFor(world, TUNING.reviveGraceMs - 100);
+    expect(heartsLost(runSummary(world))).toBe(lostBefore);
+    expect(world.hearts).toBe(1);
+  });
+
+  it('heartsLost = misTaps + missedWindows matches the hearts the server will check', () => {
+    for (let i = 0; i < 20; i++) {
+      for (const revived of [false, true]) {
+        const r = playWithBot(500 + i * 31, preset, i % 2 ? NOVICE : SKILLED, revived);
+        const lost = heartsLost(r);
+        const granted = r.world.heartsGranted;
+        expect(lost).toBe(preset.maxHearts + granted - r.world.hearts);
+        if (r.world.over === 'hearts') expect(lost).toBe(preset.maxHearts + granted);
+        expect(r.world.revivalsUsed).toBeLessThanOrEqual(preset.maxRevivals);
+      }
+    }
+  });
+});
+
+describe('run', () => {
   it('is deterministic for the same seed', () => {
     const a = createWorld(42, preset);
     const b = createWorld(42, preset);
     runFor(a, 5000);
     runFor(b, 5000);
-    expect([...a.windows.keys()]).toEqual([...b.windows.keys()]);
     expect(a.climb).toBe(b.climb);
+    expect([...a.marks.keys()]).toEqual([...b.marks.keys()]);
   });
 
-  it('a different seed gives a different pattern', () => {
-    const a = createWorld(1, preset);
-    const b = createWorld(2, preset);
-    runFor(a, 5000);
-    runFor(b, 5000);
-    expect([...a.windows.keys()]).not.toEqual([...b.windows.keys()]);
-  });
-
-  it('tapping a lit window boosts it', () => {
-    const world = createWorld(7, preset);
-    untilFirstLit(world);
-    const lit = litWindows(world)[0]!;
-    const rect = windowRect(world.seed, lit.floor, lit.index, world.climb);
-    const event = tapAt(world, rect.x + rect.w / 2, rect.y + rect.h / 2);
-    expect(event?.type).toBe('boost');
-    expect(world.boosts).toBe(1);
-    expect(world.windows.get(lit.key)?.status).toBe('boosted');
-  });
-
-  it('tapping the same window twice only counts once', () => {
-    const world = createWorld(7, preset);
-    untilFirstLit(world);
-    const lit = litWindows(world)[0]!;
-    expect(boostWindow(world, lit.key)).not.toBeNull();
-    expect(boostWindow(world, lit.key)).toBeNull();
-    expect(world.boosts).toBe(1);
-  });
-
-  it('tapping the sky does nothing', () => {
-    const world = createWorld(7, preset);
-    untilFirstLit(world);
-    expect(tapAt(world, 2, 100)).toBeNull();
-    expect(tapAt(world, 90, 5)).toBeNull(); // HUD
-  });
-
-  it('an untapped window burns out after burnoutMs', () => {
-    const world = createWorld(3, preset);
-    untilFirstLit(world);
-    const first = litWindows(world)[0]!;
-    runFor(world, preset.burnoutMs + 50);
-    expect(world.windows.get(first.key)?.status).toBe('burnt');
-    expect(world.burnouts).toBeGreaterThanOrEqual(1);
-  });
-
-  it('ends at maxBurnouts when nobody taps', () => {
-    const world = createWorld(3, preset);
-    const events = runFor(world, 60_000);
-    expect(world.over).toBe('burnouts');
-    expect(world.burnouts).toBe(preset.maxBurnouts);
-    expect(events.at(-1)).toEqual({ type: 'gameOver', reason: 'burnouts' });
-  });
-
-  it('ends at maxRunMs for a perfect player, within the server limit', () => {
+  it('a perfect player reaches the time limit, within the server limit', () => {
     const world = createWorld(5, preset);
-    while (!world.over) {
-      stepWorld(world, STEP);
-      for (const w of litWindows(world)) boostWindow(world, w.key);
+    const events: WorldEvent[] = [];
+    while (world.phase === 'playing') {
+      events.push(...stepWorld(world, STEP));
+      for (let floor = 1; floor < floorsReached(world) + 12; floor++) {
+        const { count } = planOf(world, floor);
+        for (let index = 0; index < count; index++) {
+          if (windowState(world, floor, index) === 'lit') tapWindow(world, { floor, index });
+        }
+      }
     }
     expect(world.over).toBe('time');
+    expect(events.at(-1)).toEqual({ type: 'timeUp' });
     expect(world.timeMs).toBe(preset.maxRunMs);
+    expect(world.hearts).toBe(preset.maxHearts);
     expect(floorsReached(world)).toBeLessThanOrEqual(maxPlausibleFloors(world.timeMs, preset));
-    expect(floorsReached(world)).toBeGreaterThan(80);
-  });
-
-  it('does nothing after game over', () => {
-    const world = createWorld(3, preset);
-    runFor(world, 60_000);
-    const climb = world.climb;
-    expect(stepWorld(world, 1000)).toEqual([]);
-    expect(world.climb).toBe(climb);
   });
 });
