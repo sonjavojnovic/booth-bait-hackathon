@@ -1,6 +1,6 @@
 import { litChanceForFloor } from '@allnighter/shared';
 import { describe, expect, it } from 'vitest';
-import { floorPlan, litCount, windowRange } from '../building';
+import { FIRST_LIT_FLOOR, floorPlan, litCount, windowRange } from '../building';
 import { TEST_PRESET as preset } from './fixtures';
 
 describe('lit pattern', () => {
@@ -20,6 +20,14 @@ describe('lit pattern', () => {
     expect(floorPlan(7, 0, preset)).toEqual({ count: 0, lit: [] });
   });
 
+  it('the first floors above the lobby are dark, so nothing is missed at the start', () => {
+    for (let seed = 0; seed < 50; seed++) {
+      for (let floor = 1; floor < FIRST_LIT_FLOOR; floor++) {
+        expect(litCount(floorPlan(seed, floor, preset))).toBe(0);
+      }
+    }
+  });
+
   it('every floor has the preset window count', () => {
     for (let floor = 1; floor < 500; floor++) {
       const plan = floorPlan(7, floor, preset);
@@ -32,12 +40,12 @@ describe('lit pattern', () => {
   it('most floors have a lit window, and never two dark floors in a row', () => {
     const sparse = { ...preset, litChanceStart: 0.05, litChancePerFloor: 0, litChanceMax: 0.05 };
     let withLit = 0;
-    for (let floor = 1; floor < 1000; floor++) {
+    for (let floor = FIRST_LIT_FLOOR; floor < 1000; floor++) {
       const hasLit = litCount(floorPlan(3, floor, sparse)) > 0;
       if (hasLit) withLit++;
       if (!hasLit) expect(litCount(floorPlan(3, floor + 1, sparse))).toBeGreaterThan(0);
     }
-    expect(withLit / 999).toBeGreaterThan(0.5);
+    expect(withLit / (1000 - FIRST_LIT_FLOOR)).toBeGreaterThan(0.5);
   });
 
   it('follows litChanceForFloor: more lit windows higher up', () => {
@@ -55,7 +63,7 @@ describe('lit pattern', () => {
     // The "at least one on even floors" rule adds a little on top of litChanceMax.
     expect(high).toBeGreaterThan(litChanceForFloor(1000, preset) - 0.03);
     expect(high).toBeLessThan(litChanceForFloor(1000, preset) + 0.06);
-    expect(share(1, 6)).toBeLessThan(high);
+    expect(share(FIRST_LIT_FLOOR, 8)).toBeLessThan(high);
   });
 
   it('keeps the window count to what fits on a floor', () => {

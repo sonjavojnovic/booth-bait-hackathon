@@ -14,6 +14,12 @@ export interface FloorPlan {
 
 const LOBBY: FloorPlan = { count: 0, lit: [] };
 
+/**
+ * Floors below this are always dark. They start near the bottom of the screen, so a lit
+ * window there would leave the frame before a new player has even found it.
+ */
+export const FIRST_LIT_FLOOR = 3;
+
 /** Window count range from the preset, kept to what fits on one floor (1-6). */
 export function windowRange(preset: DifficultyPreset): { min: number; max: number } {
   const min = Math.max(1, Math.min(MAX_WINDOWS, Math.round(preset.windowsPerFloorMin)));
@@ -22,7 +28,7 @@ export function windowRange(preset: DifficultyPreset): { min: number; max: numbe
 }
 
 /**
- * Builds floor `floor`. Floor 0 is the lobby (no windows). Each window is lit with
+ * Builds floor `floor`. Floor 0 is the lobby (no windows), floors 1-2 are dark. Each window is lit with
  * litChanceForFloor(). On even floors at least one window is lit (if the dice light none,
  * a random one is lit anyway), so most floors have a lit window and never two in a row are dark.
  */
@@ -31,8 +37,9 @@ export function floorPlan(seed: number, floor: number, preset: DifficultyPreset)
   const rng = createStream(seed, STREAM.layout * 100003 + floor);
   const { min, max } = windowRange(preset);
   const count = randInt(rng, min, max);
-  const chance = litChanceForFloor(floor, preset);
+  const chance = floor < FIRST_LIT_FLOOR ? 0 : litChanceForFloor(floor, preset);
   const lit = Array.from({ length: count }, () => rng() < chance);
+  if (floor < FIRST_LIT_FLOOR) return { count, lit };
   if (floor % 2 === 0 && !lit.includes(true)) lit[randInt(rng, 0, count - 1)] = true;
   return { count, lit };
 }
