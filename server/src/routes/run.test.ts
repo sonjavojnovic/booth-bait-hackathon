@@ -41,8 +41,12 @@ let db: Db;
 let app: FastifyInstance;
 let clock: number;
 
-async function buildApp(database: Db): Promise<FastifyInstance> {
-  const instance = Fastify();
+async function buildApp(database: Db, logLines?: string[]): Promise<FastifyInstance> {
+  const logger = logLines && {
+    level: 'trace',
+    stream: { write: (line: string) => void logLines.push(line) },
+  };
+  const instance = Fastify(logger ? { logger } : {});
   await instance.register(fastifyWebsocket);
   const now = (): number => clock;
   await instance.register(runRoutes, { db: database, now });
@@ -68,13 +72,24 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function start(clientRunId: string, nickname = 'player1', ip = '10.0.0.1') {
+/** Each clientRunId gets its own email unless one is given. */
+async function start(
+  clientRunId: string,
+  nickname = 'player1',
+  ip = '10.0.0.1',
+  email: unknown = `${clientRunId}@test.example`,
+) {
   return app.inject({
     method: 'POST',
     url: '/api/run/start',
     headers: { 'cf-connecting-ip': ip },
-    payload: { clientRunId, nickname },
+    payload: { clientRunId, nickname, email },
   });
+}
+
+/** Starts with a chosen email. */
+async function startWithEmail(clientRunId: string, email: unknown) {
+  return start(clientRunId, 'player1', '10.0.0.1', email);
 }
 
 interface FinishBody {
@@ -141,6 +156,92 @@ describe('POST /api/run/start', () => {
       expect(response.statusCode).toBe(400);
       expect(response.json()).toMatchObject({ code: 'bad_request' });
     }
+  });
+});
+
+describe('POST /api/run/start: one run per email', () => {
+  const runCount = () => (db.prepare('SELECT COUNT(*) AS n FROM runs').get() as { n: number }).n;
+
+  it('rejects a start without an email with 400', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/run/start',
+      payload: { clientRunId: 'c1', nickname: 'player1' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ code: 'bad_request', error: 'Please enter a valid email' });
+    expect(runCount()).toBe(0);
+  });
+
+  it('rejects invalid emails with 400', async () => {
+    for (const email of ['', '   ', 'ana', 'ana@localhost', 'a b@example.com', '@x.io', 42]) {
+      const response = await startWithEmail('c1', email);
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ code: 'bad_request', error: 'Please enter a valid email' });
+    }
+    expect(runCount()).toBe(0);
+  });
+
+  it('stores the normalized email and answers 200', async () => {
+    const response = await startWithEmail('c1', '  Ana@Example.COM ');
+    expect(response.statusCode).toBe(200);
+    const { runId } = response.json<StartRunResponse>();
+    expect(db.prepare('SELECT email FROM runs WHERE id = ?').get(runId)).toEqual({
+      email: 'ana@example.com',
+    });
+  });
+
+  it('answers 409 email_already_played for the same email with another clientRunId', async () => {
+    expect((await startWithEmail('c1', 'ana@example.com')).statusCode).toBe(200);
+    const again = await startWithEmail('c2', 'ana@example.com');
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toEqual({
+      code: 'email_already_played',
+      error:
+        'This email already played tonight. One run per person, thanks for playing! Come say hi at the booth.',
+    });
+    expect(runCount()).toBe(1);
+  });
+
+  it('counts "  Ana@Example.COM " and "ana@example.com" as the same email', async () => {
+    expect((await startWithEmail('c1', '  Ana@Example.COM ')).statusCode).toBe(200);
+    expect((await startWithEmail('c2', 'ana@example.com')).statusCode).toBe(409);
+    expect((await startWithEmail('c3', 'ANA@EXAMPLE.COM')).statusCode).toBe(409);
+  });
+
+  it('a repeated clientRunId returns the same run, also with a different email', async () => {
+    const first = (await startWithEmail('c1', 'ana@example.com')).json<StartRunResponse>();
+    const same = await startWithEmail('c1', 'ana@example.com');
+    const otherEmail = await startWithEmail('c1', 'bob@example.com');
+    expect(same.statusCode).toBe(200);
+    expect(otherEmail.statusCode).toBe(200);
+    expect(same.json<StartRunResponse>().runId).toBe(first.runId);
+    expect(otherEmail.json<StartRunResponse>().runId).toBe(first.runId);
+    expect(runCount()).toBe(1);
+    // The stored email is the first one; bob is still free.
+    expect((await startWithEmail('c2', 'bob@example.com')).statusCode).toBe(200);
+  });
+
+  it('allows the same email in a new event (after an event reset)', async () => {
+    expect((await startWithEmail('c1', 'ana@example.com')).statusCode).toBe(200);
+    db.prepare('UPDATE events SET archived_at = ? WHERE archived_at IS NULL').run(clock);
+    expect((await startWithEmail('c2', 'ana@example.com')).statusCode).toBe(200);
+  });
+
+  it('never writes the email to the log, also not for 400 and 409', async () => {
+    const logLines: string[] = [];
+    await app.close();
+    app = await buildApp(db, logLines);
+    await startWithEmail('c1', 'Secret.Person@Example.com');
+    await startWithEmail('c2', 'secret.person@example.com');
+    await startWithEmail('c3', 'secret.person@nowhere');
+    const runId = db.prepare("SELECT id FROM runs WHERE client_run_id = 'c1'").get() as {
+      id: string;
+    };
+    clock += 1000;
+    await finish(runId.id, { floors: 999, durationMs: 1000 }); // 422 logs a warning
+    expect(logLines.length).toBeGreaterThan(0);
+    expect(logLines.join('\n').toLowerCase()).not.toContain('secret.person');
   });
 });
 
@@ -456,6 +557,44 @@ describe('WS /ws/board', () => {
   });
 });
 
+describe('email privacy on the board', () => {
+  const EMAIL = 'Private.Player@Example.com';
+
+  it('GET /api/board and the WS snapshot never contain an email', async () => {
+    const raw: string[] = [];
+    let resolveNext: (() => void) | undefined;
+    const ws = await app.injectWS(
+      '/ws/board',
+      {},
+      {
+        onInit: (socket) =>
+          socket.on('message', (data: Buffer) => {
+            raw.push(data.toString());
+            resolveNext?.();
+          }),
+      },
+    );
+    const waitForMessages = async (count: number): Promise<void> => {
+      while (raw.length < count) await new Promise<void>((resolve) => (resolveNext = resolve));
+    };
+    await waitForMessages(1);
+
+    const started = (await startWithEmail('c-private', EMAIL)).json<StartRunResponse>();
+    clock += 40_000;
+    expect((await finish(started.runId, { floors: 20, durationMs: 40_000 })).statusCode).toBe(200);
+    await waitForMessages(2);
+    ws.terminate();
+
+    const board = (await app.inject({ method: 'GET', url: '/api/board' })).body;
+    expect(JSON.parse(board).top[0].runId).toBe(started.runId);
+    for (const json of [board, ...raw]) {
+      expect(json).not.toMatch(/"email"/i);
+      expect(json).not.toContain('@');
+    }
+    expect(raw.at(-1)).toContain(started.runId);
+  });
+});
+
 describe('persistence', () => {
   it('keeps runs after the database is closed and reopened', async () => {
     const runId = await playRun('client-1', 'survivor', 25);
@@ -533,9 +672,11 @@ describe('rate limiting', () => {
 
 describe('nickname validation', () => {
   it('accepts normal names and trims spaces', () => {
-    expect(parseStartBody({ clientRunId: 'x', nickname: '  Night_Owl-7 ' })).toEqual({
+    expect(
+      parseStartBody({ clientRunId: 'x', nickname: '  Night_Owl-7 ', email: ' A@B.io ' }),
+    ).toEqual({
       ok: true,
-      value: { clientRunId: 'x', nickname: 'Night_Owl-7' },
+      value: { clientRunId: 'x', nickname: 'Night_Owl-7', email: 'a@b.io' },
     });
   });
 
