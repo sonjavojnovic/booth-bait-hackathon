@@ -10,7 +10,7 @@ import { browserSessionStorage, createRevivalStore } from './revivalStore';
 import { el, injectQuizStyles } from './styles';
 
 /** Time to answer before the round ends. */
-export const ANSWER_MS = 10_000;
+export const ANSWER_MS = 20_000;
 /** How long the answer stays checked before we give up and end the round. */
 export const CHECK_TOTAL_MS = 8_000;
 const CHECK_ATTEMPT_MS = 3_000;
