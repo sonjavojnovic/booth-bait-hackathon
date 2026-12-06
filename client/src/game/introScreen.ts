@@ -4,6 +4,7 @@
 
 import type { StartRunResponse } from '@allnighter/shared';
 import type { ScreenContext, Screen } from '../main';
+import { prefetchRevival } from '../quiz/revival';
 import { playSound, unlockAudio } from './audio';
 import { guardCanvas } from './input';
 import { drawIntro, easeInOut, progress } from './introScene';
@@ -74,6 +75,7 @@ export function createIntroScreen({ router, view }: ScreenContext): Screen {
     current.promise.then(
       (res: StartRunResponse) => {
         if (attempt !== current) return; // Screen was left meanwhile.
+        prefetchRevival(res.runId); // So the revival question can show even offline.
         startData = { runId: res.runId, clientRunId, nickname, ...pickPreset(res) };
       },
       (error: unknown) => {

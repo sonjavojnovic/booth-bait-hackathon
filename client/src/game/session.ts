@@ -1,11 +1,6 @@
 // Data passed between screens, nickname rules and run ids.
 
-import type {
-  DifficultyPreset,
-  FinishRunRequest,
-  FinishRunResponse,
-  PresetName,
-} from '@allnighter/shared';
+import type { DifficultyPreset, FinishRunRequest, PresetName } from '@allnighter/shared';
 
 /** router.go('game', data): what the intro hands to the game. */
 export interface GameStartData {
@@ -18,16 +13,13 @@ export interface GameStartData {
 }
 
 /**
- * router.go('quiz', data): what the game hands to the quiz (S4).
- * `result` is null when the finish request failed; `summary` is what should be (re)sent.
+ * router.go('results', data): what the game hands to the results screen (S4).
+ * `summary` is the body for POST /api/run/:id/finish; the results screen sends it and retries.
  */
-export interface QuizHandoff {
+export interface ResultsHandoff {
   runId: string;
   clientRunId: string;
   summary: FinishRunRequest;
-  /** Air boosts given. Not in the server contract (see docs/CONTRACT_REQUESTS.md). */
-  boosts: number;
-  result: FinishRunResponse | null;
 }
 
 export const NICKNAME_MIN = 3;

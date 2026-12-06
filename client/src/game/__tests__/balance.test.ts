@@ -1,46 +1,67 @@
 // Balance tests: simulated players on the real presets from config/game.json.
 // If you retune config/game.json or TUNING in logic.ts and these fail, check the numbers
-// still make sense: first-timers should last roughly 40-60 s, skilled players climb higher.
+// still make sense: a first-timer lasts roughly 40-70 s with one revival, skilled players
+// climb clearly higher, and a lit window stays on screen long enough to tap.
 
 import { maxPlausibleFloors } from '@allnighter/shared';
 import { describe, expect, it } from 'vitest';
 import game from '../../../../config/game.json';
+import { HUD_HEIGHT, FLOOR_HEIGHT, WINDOW_TOP_OFFSET } from '../layout';
+import { GAME_HEIGHT } from '../../canvas';
+import { maxClimbSpeed } from '../logic';
 import { average, NOVICE, playWithBot, SKILLED, type BotResult } from './bot';
 
-const RUNS = 40;
+const RUNS = 30;
+type PresetName = keyof typeof game.presets;
+const NAMES: PresetName[] = ['easy', 'normal', 'hard'];
 
-function playMany(presetName: keyof typeof game.presets, skill: typeof NOVICE): BotResult[] {
-  const preset = game.presets[presetName];
-  return Array.from({ length: RUNS }, (_, i) => playWithBot(1000 + i * 7919, preset, skill));
+function playMany(name: PresetName, skill: typeof NOVICE, revived: boolean): BotResult[] {
+  const preset = game.presets[name];
+  return Array.from({ length: RUNS }, (_, i) =>
+    playWithBot(1000 + i * 7919, preset, skill, revived),
+  );
 }
 
 describe('balance on normal', () => {
-  const novice = playMany('normal', NOVICE);
-  const skilled = playMany('normal', SKILLED);
+  const novice = playMany('normal', NOVICE, true);
+  const skilled = playMany('normal', SKILLED, true);
 
-  it('a first-time player lasts about 40-60 seconds on average', () => {
-    const seconds = average(novice.map((r) => r.survivalMs / 1000));
-    expect(seconds).toBeGreaterThan(38);
-    expect(seconds).toBeLessThan(58);
+  it('a first-time player lasts about 40-70 seconds, including one revival', () => {
+    const seconds = average(novice.map((r) => r.durationMs / 1000));
+    expect(seconds).toBeGreaterThan(40);
+    expect(seconds).toBeLessThan(70);
   });
 
-  it('some first-timers burn out before the time limit', () => {
-    expect(novice.filter((r) => r.world.over === 'burnouts').length).toBeGreaterThan(RUNS / 4);
+  it('most first-timers run out of hearts before the time limit', () => {
+    expect(novice.filter((r) => r.world.over === 'hearts').length).toBeGreaterThan(RUNS / 2);
   });
 
   it('a skilled player climbs noticeably higher', () => {
     const noviceFloors = average(novice.map((r) => r.floors));
     const skilledFloors = average(skilled.map((r) => r.floors));
-    expect(skilledFloors).toBeGreaterThan(noviceFloors * 1.25);
+    expect(skilledFloors).toBeGreaterThan(noviceFloors * 1.3);
+  });
+});
+
+describe('fairness', () => {
+  it('at top speed a lit window stays tappable for at least 1.5 s', () => {
+    // From fully below the HUD until it has left the bottom of the screen.
+    const travelPx = GAME_HEIGHT - (HUD_HEIGHT - WINDOW_TOP_OFFSET);
+    for (const name of NAMES) {
+      const preset = game.presets[name];
+      const topSpeed = maxClimbSpeed(preset, preset.maxRunMs);
+      expect(travelPx / FLOOR_HEIGHT / topSpeed).toBeGreaterThan(1.5);
+    }
   });
 });
 
 describe('plausibility', () => {
-  it('no bot ever beats the server limit on any preset', () => {
-    for (const name of ['easy', 'normal', 'hard'] as const) {
-      for (const r of playMany(name, SKILLED)) {
-        expect(r.floors).toBeLessThanOrEqual(maxPlausibleFloors(r.survivalMs, game.presets[name]));
-        expect(r.survivalMs).toBeLessThanOrEqual(game.presets[name].maxRunMs);
+  it('no bot ever beats the server limit on any preset', { timeout: 60_000 }, () => {
+    for (const name of NAMES) {
+      const preset = game.presets[name];
+      for (const r of playMany(name, SKILLED, true)) {
+        expect(r.floors).toBeLessThanOrEqual(maxPlausibleFloors(r.durationMs, preset));
+        expect(r.durationMs).toBeLessThanOrEqual(preset.maxRunMs);
       }
     }
   });

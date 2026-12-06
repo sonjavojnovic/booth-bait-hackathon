@@ -1,13 +1,29 @@
 // A simple simulated player for tuning tests. Not shipped in the game bundle.
-// It notices a lit window after a reaction delay, needs some time per tap,
-// and sometimes overlooks a window completely.
+// It notices a lit window some time after it scrolls into view, needs some time per tap,
+// sometimes overlooks a window and sometimes taps a dark window by mistake.
 
 import type { DifficultyPreset } from '@allnighter/shared';
 import { createRng } from '@allnighter/shared';
-import { boostWindow, createWorld, litWindows, runNumbers, stepWorld, type World } from '../world';
+import { GAME_HEIGHT } from '../../canvas';
+import { HUD_HEIGHT, visibleFloors, windowKey, windowRect, type WindowRef } from '../layout';
+import {
+  canRevive,
+  createWorld,
+  endRun,
+  planOf,
+  revive,
+  runSummary,
+  stepWorld,
+  tapWindow,
+  useRevival,
+  windowState,
+  type World,
+  type WorldEvent,
+} from '../world';
+import type { RunSummary } from '../logic';
 
 export interface BotSkill {
-  /** Mean time to notice a newly lit window. */
+  /** Mean time to notice a lit window after it scrolled into view. */
   reactionMs: number;
   /** +- random spread of the reaction time. */
   reactionSpreadMs: number;
@@ -15,53 +31,90 @@ export interface BotSkill {
   tapCostMs: number;
   /** Chance to never notice a window. */
   overlookChance: number;
+  /** Chance that a tap lands on a dark window instead. */
+  misTapChance: number;
 }
 
 export const NOVICE: BotSkill = {
-  reactionMs: 750,
-  reactionSpreadMs: 350,
-  tapCostMs: 480,
-  overlookChance: 0.05,
+  reactionMs: 650,
+  reactionSpreadMs: 300,
+  tapCostMs: 420,
+  overlookChance: 0.04,
+  misTapChance: 0.02,
 };
 
 export const SKILLED: BotSkill = {
-  reactionMs: 380,
-  reactionSpreadMs: 150,
-  tapCostMs: 260,
+  reactionMs: 350,
+  reactionSpreadMs: 120,
+  tapCostMs: 250,
   overlookChance: 0.01,
+  misTapChance: 0.005,
 };
 
-export interface BotResult {
-  floors: number;
-  burnouts: number;
-  survivalMs: number;
-  boosts: number;
+export interface BotResult extends RunSummary {
   world: World;
 }
 
 const STEP_MS = 1000 / 60;
 
-export function playWithBot(seed: number, preset: DifficultyPreset, skill: BotSkill): BotResult {
+/** Lit or dark windows the bot can see and reach (fully below the HUD, on the screen). */
+function reachableWindows(world: World): Array<WindowRef & { y: number }> {
+  const out: Array<WindowRef & { y: number }> = [];
+  for (const floor of visibleFloors(world.climb)) {
+    const { count } = planOf(world, floor);
+    for (let index = 0; index < count; index++) {
+      const r = windowRect(count, floor, index, world.climb);
+      if (r.y >= HUD_HEIGHT && r.y + r.h / 2 < GAME_HEIGHT) out.push({ floor, index, y: r.y });
+    }
+  }
+  return out;
+}
+
+/**
+ * Plays one run. `reviveCorrect` decides the revival answer; the stub in
+ * client/src/quiz/revival.ts always answers 'over', the real question is right about half the time.
+ */
+export function playWithBot(
+  seed: number,
+  preset: DifficultyPreset,
+  skill: BotSkill,
+  reviveCorrect = false,
+): BotResult {
   const world = createWorld(seed, preset);
-  const botRng = createRng(seed ^ 0x5bd1e995);
+  const rng = createRng(seed ^ 0x5bd1e995);
   const noticeAt = new Map<string, number>();
   let freeAtMs = 0;
 
-  while (!world.over) {
-    stepWorld(world, STEP_MS);
-    for (const w of litWindows(world)) {
-      if (noticeAt.has(w.key)) continue;
-      const overlooked = botRng() < skill.overlookChance;
-      const delay = skill.reactionMs + (botRng() * 2 - 1) * skill.reactionSpreadMs;
-      noticeAt.set(w.key, overlooked ? Infinity : w.litAtMs + delay);
+  const handle = (events: WorldEvent[]): void => {
+    if (!events.some((e) => e.type === 'outOfHearts')) return;
+    if (reviveCorrect && canRevive(world) && useRevival(world)) revive(world);
+    else endRun(world);
+  };
+
+  while (world.phase !== 'over') {
+    handle(stepWorld(world, STEP_MS));
+    if (world.phase !== 'playing') continue;
+    const reachable = reachableWindows(world);
+    const lit = reachable.filter((w) => windowState(world, w.floor, w.index) === 'lit');
+    for (const w of lit) {
+      const key = windowKey(w.floor, w.index);
+      if (noticeAt.has(key)) continue;
+      const overlooked = rng() < skill.overlookChance;
+      const delay = skill.reactionMs + (rng() * 2 - 1) * skill.reactionSpreadMs;
+      noticeAt.set(key, overlooked ? Infinity : world.timeMs + delay);
     }
     if (world.timeMs < freeAtMs) continue;
-    const target = litWindows(world)
-      .filter((w) => (noticeAt.get(w.key) ?? Infinity) <= world.timeMs)
-      .sort((a, b) => a.litAtMs - b.litAtMs)[0];
-    if (target && boostWindow(world, target.key)) freeAtMs = world.timeMs + skill.tapCostMs;
+    // The most urgent noticed window: the lowest on the screen.
+    const target = lit
+      .filter((w) => (noticeAt.get(windowKey(w.floor, w.index)) ?? Infinity) <= world.timeMs)
+      .sort((a, b) => b.y - a.y)[0];
+    if (!target) continue;
+    freeAtMs = world.timeMs + skill.tapCostMs;
+    const dark = reachable.filter((w) => windowState(world, w.floor, w.index) === 'dark');
+    const slip = rng() < skill.misTapChance && dark.length > 0;
+    handle(tapWindow(world, slip ? dark[Math.floor(rng() * dark.length)]! : target));
   }
-  return { ...runNumbers(world), boosts: world.boosts, world };
+  return { ...runSummary(world), world };
 }
 
 export function average(values: number[]): number {

@@ -1,12 +1,16 @@
 // The 'game' screen: wires the world, loop, input, effects, sound and renderer together.
-// On game over it freezes for 1.5 s, sends POST /api/run/:id/finish and goes to the quiz.
+// At 0 hearts it freezes and asks the revival question (client/src/quiz/revival.ts).
+// At the end it shows the game-over panel for 1.5 s and goes to the results screen,
+// which sends POST /api/run/:id/finish.
 
-import type { FinishRunRequest } from '@allnighter/shared';
 import type { ScreenContext, Screen } from '../main';
 import { GAME_HEIGHT, GAME_WIDTH } from '../canvas';
+import { showRevival } from '../quiz/revival';
 import { playSound } from './audio';
 import {
   createEffects,
+  crossMark,
+  heartShake,
   popText,
   shake,
   smokePuff,
@@ -15,36 +19,42 @@ import {
   type Effects,
 } from './effects';
 import { guardCanvas, listenForTaps } from './input';
-import { windowRect } from './layout';
+import { windowRect, type WindowRef } from './layout';
 import { scorePreview } from './logic';
 import { createLoop } from './loop';
 import { PALETTE } from './palette';
 import { renderGame, type Overlay } from './renderer';
-import { finishRun } from './runApi';
-import type { GameStartData, QuizHandoff } from './session';
+import type { GameStartData, ResultsHandoff } from './session';
 import {
+  canRevive,
   createWorld,
-  runNumbers,
+  endRun,
+  planOf,
+  revive,
+  runSummary,
   stepWorld,
   tapAt,
-  type LitWindow,
+  useRevival,
   type World,
   type WorldEvent,
 } from './world';
 
 const GAME_OVER_FREEZE_MS = 1500;
-/** Longest we wait for the finish request before moving on to the quiz anyway. */
-const FINISH_TIMEOUT_MS = 4000;
+/** "Back online!" countdown after a correct revival answer. */
+const RESUME_MS = 1000;
 const HINT_MS = 3500;
 const FADE_IN_MS = 350;
+
+/** What the screen is doing on top of the world's own phase. */
+type ScreenPhase = 'play' | 'revival' | 'resume' | 'over';
 
 interface RunState {
   start: GameStartData;
   world: World;
   fx: Effects;
-  overMs: number;
-  handoff: QuizHandoff | null;
-  finishDone: boolean;
+  phase: ScreenPhase;
+  /** Time spent in the current 'resume' or 'over' phase. */
+  phaseMs: number;
 }
 
 function isGameStartData(data: unknown): data is GameStartData {
@@ -58,14 +68,24 @@ export function createGameScreen({ router, view }: ScreenContext): Screen {
 
   function update(dtMs: number): void {
     if (!run) return;
-    updateEffects(run.fx, dtMs);
-    if (!run.world.over) {
-      for (const event of stepWorld(run.world, dtMs)) handleEvent(run, event);
-      return;
+    switch (run.phase) {
+      case 'play':
+        updateEffects(run.fx, dtMs);
+        for (const event of stepWorld(run.world, dtMs)) handleEvent(run, event);
+        break;
+      case 'revival':
+        break; // Frozen: the world and the effects wait for the answer.
+      case 'resume':
+        updateEffects(run.fx, dtMs);
+        run.phaseMs += dtMs;
+        if (run.phaseMs >= RESUME_MS) setPhase(run, 'play');
+        break;
+      case 'over':
+        updateEffects(run.fx, dtMs);
+        run.phaseMs += dtMs;
+        if (run.phaseMs >= GAME_OVER_FREEZE_MS) router.go('results', resultsHandoff(run));
+        break;
     }
-    run.overMs += dtMs;
-    const frozenLongEnough = run.overMs >= GAME_OVER_FREEZE_MS;
-    if (frozenLongEnough && run.finishDone && run.handoff) router.go('results', run.handoff);
   }
 
   function render(): void {
@@ -80,9 +100,37 @@ export function createGameScreen({ router, view }: ScreenContext): Screen {
   }
 
   function onTap(x: number, y: number): void {
-    if (!run) return;
-    const event = tapAt(run.world, x, y);
-    if (event) handleEvent(run, event);
+    if (!run || run.phase !== 'play') return;
+    for (const event of tapAt(run.world, x, y)) handleEvent(run, event);
+  }
+
+  function handleEvent(state: RunState, event: WorldEvent): void {
+    playEffects(state, event);
+    if (event.type === 'outOfHearts') askRevival(state);
+    else if (event.type === 'timeUp') gameOver(state);
+  }
+
+  /** Hearts are gone: one revival question if the run still has one, else game over. */
+  function askRevival(state: RunState): void {
+    if (!canRevive(state.world) || !useRevival(state.world)) {
+      endRun(state.world);
+      gameOver(state);
+      return;
+    }
+    setPhase(state, 'revival');
+    showRevival(state.start.runId)
+      .catch(() => 'over' as const)
+      .then((outcome) => {
+        if (run !== state) return; // The screen was left meanwhile.
+        if (outcome === 'revived') {
+          revive(state.world);
+          playSound('revived');
+          setPhase(state, 'resume');
+        } else {
+          endRun(state.world);
+          gameOver(state);
+        }
+      });
   }
 
   return {
@@ -96,9 +144,8 @@ export function createGameScreen({ router, view }: ScreenContext): Screen {
         start: data,
         world: createWorld(data.seed, data.preset),
         fx: createEffects(),
-        overMs: 0,
-        handoff: null,
-        finishDone: false,
+        phase: 'play',
+        phaseMs: 0,
       };
       detach.push(guardCanvas(view.canvas), listenForTaps(view, onTap));
       loop.start();
@@ -111,83 +158,80 @@ export function createGameScreen({ router, view }: ScreenContext): Screen {
   };
 }
 
-function windowCenter(run: RunState, w: LitWindow): { x: number; y: number } {
-  const r = windowRect(run.world.seed, w.floor, w.index, run.world.climb);
+function setPhase(run: RunState, phase: ScreenPhase): void {
+  run.phase = phase;
+  run.phaseMs = 0;
+}
+
+function gameOver(run: RunState): void {
+  setPhase(run, 'over');
+  shake(run.fx, 3, 300);
+  playSound('gameOver');
+}
+
+function resultsHandoff(run: RunState): ResultsHandoff {
+  return {
+    runId: run.start.runId,
+    clientRunId: run.start.clientRunId,
+    summary: { clientRunId: run.start.clientRunId, ...runSummary(run.world) },
+  };
+}
+
+function windowCenter(world: World, ref: WindowRef): { x: number; y: number } {
+  const r = windowRect(planOf(world, ref.floor).count, ref.floor, ref.index, world.climb);
   return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
 }
 
-function handleEvent(run: RunState, event: WorldEvent): void {
+function playEffects(run: RunState, event: WorldEvent): void {
   const { fx, world } = run;
   switch (event.type) {
     case 'boost': {
-      const c = windowCenter(run, event.window);
+      const c = windowCenter(world, event.ref);
       sparkleBurst(fx, c.x, c.y, world.climb);
       popText(fx, '+AIR', c.x, c.y - 10, world.climb);
       shake(fx, 1, 90);
       playSound('boost');
       break;
     }
-    case 'burnout': {
-      const c = windowCenter(run, event.window);
-      // A window that scrolled away puffs at the bottom edge so the player sees it.
-      const y = Math.min(c.y, GAME_HEIGHT - 8);
-      smokePuff(fx, c.x, y, world.climb);
-      popText(fx, 'BURNOUT!', c.x, y - 12, world.climb, PALETTE.windowHot);
-      shake(fx, 2, 220);
+    case 'misTap':
+      // The red flash on the window itself is drawn from the world's mark.
+      heartShake(fx);
+      shake(fx, 1, 120);
+      fx.flash = 0.5;
+      playSound('buzz');
+      break;
+    case 'missed': {
+      // The window is already off the screen: show the X and smoke at the bottom edge.
+      const x = windowCenter(world, event.ref).x;
+      const y = GAME_HEIGHT - 10;
+      smokePuff(fx, x, y, null);
+      crossMark(fx, x, y);
+      popText(fx, 'MISSED!', x, y - 14, null, PALETTE.windowHot);
+      heartShake(fx);
+      shake(fx, 2, 200);
       fx.flash = 1;
-      playSound('burnout');
+      playSound('missed');
       break;
     }
-    case 'gameOver':
-      shake(fx, 3, 300);
-      playSound('gameOver');
-      sendFinish(run);
-      break;
-    case 'lit':
+    case 'outOfHearts':
+    case 'timeUp':
       break;
   }
-}
-
-/** Sends the result right away (in parallel with the freeze), never blocks the quiz. */
-function sendFinish(run: RunState): void {
-  // TODO(S2 hearts): compile-only mapping to the contract v2 body; burnouts stand in for
-  // missed windows until the game has hearts.
-  const numbers = runNumbers(run.world);
-  const summary: FinishRunRequest = {
-    clientRunId: run.start.clientRunId,
-    floors: numbers.floors,
-    boosts: run.world.boosts,
-    misTaps: 0,
-    missedWindows: numbers.burnouts,
-    durationMs: numbers.survivalMs,
-  };
-  const handoff: QuizHandoff = {
-    runId: run.start.runId,
-    clientRunId: run.start.clientRunId,
-    summary,
-    boosts: run.world.boosts,
-    result: null,
-  };
-  run.handoff = handoff;
-  void finishRun(run.start.runId, summary, FINISH_TIMEOUT_MS).then((result) => {
-    handoff.result = result;
-    run.finishDone = true;
-  });
 }
 
 function overlayFor(run: RunState): Overlay {
   const { world } = run;
-  if (!world.over) {
-    return { hint: world.timeMs < HINT_MS ? 'TAP THE LIT WINDOWS!' : null, gameOver: null };
-  }
-  const numbers = runNumbers(world);
-  return {
-    hint: null,
-    gameOver: {
+  const overlay: Overlay = { hint: null, down: false, resume: null, gameOver: null };
+  if (run.phase === 'play' && world.timeMs < HINT_MS) overlay.hint = 'TAP THE LIT WINDOWS!';
+  if (run.phase === 'revival') overlay.down = true;
+  if (run.phase === 'resume') overlay.resume = 1 - run.phaseMs / RESUME_MS;
+  if (run.phase === 'over') {
+    const summary = runSummary(world);
+    overlay.gameOver = {
       title: world.over === 'time' ? 'SUNRISE!' : 'LIGHTS OUT!',
-      floors: numbers.floors,
-      score: scorePreview(numbers, world.preset),
-      saving: run.overMs >= GAME_OVER_FREEZE_MS && !run.finishDone,
-    },
-  };
+      floors: summary.floors,
+      score: scorePreview(summary, world.heartsGranted > 0, world.preset),
+    };
+  }
+  return overlay;
 }

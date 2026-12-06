@@ -1,9 +1,11 @@
-// Draws the game scene: sky, dorm building, windows, effects, HUD and the game-over panel.
+// Draws the game scene: sky, dorm building, windows, effects, HUD and the overlays
+// (hint, out of hearts, "back online" countdown, game over).
 // Reads the world, never changes it.
 
 import { GAME_HEIGHT, GAME_WIDTH } from '../canvas';
 import { drawEffects, shakeOffset, type Effects } from './effects';
 import { drawText } from './font';
+import { windowVariant } from './building';
 import {
   BASE_Y,
   BUILDING_LEFT,
@@ -13,12 +15,9 @@ import {
   FLOOR_HEIGHT,
   HUD_HEIGHT,
   visibleFloors,
-  windowCount,
-  windowKey,
   windowRect,
   type Rect,
 } from './layout';
-import { remainingFraction, TUNING } from './logic';
 import { mixColor, PALETTE } from './palette';
 import { drawMoon, drawSky, drawSkyline, drawStars, skyColors } from './scenery';
 import {
@@ -32,16 +31,21 @@ import {
   STUDENT_SLUMPED,
   STUDENT_WORKING,
 } from './sprites';
-import { deriveSeed } from './rng';
-import type { LitWindow, World } from './world';
+import { heartSlots, markOf, planOf, windowState, type World } from './world';
 
 /** How long a boosted student cheers before going back to work. */
 const CHEER_MS = 1200;
+/** How long a window flashes red after a tap that cost a heart. */
+const MISTAP_FLASH_MS = 350;
 
 export interface Overlay {
   /** Shown for the first seconds of a run. */
   hint: string | null;
-  gameOver: { title: string; floors: number; score: number; saving: boolean } | null;
+  /** Hearts are gone and the revival question is open (or about to be). */
+  down: boolean;
+  /** "BACK ONLINE!" countdown after a correct revival: 1 -> 0, or null. */
+  resume: number | null;
+  gameOver: { title: string; floors: number; score: number } | null;
 }
 
 export function renderGame(
@@ -64,8 +68,10 @@ export function renderGame(
     ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
     ctx.globalAlpha = 1;
   }
-  drawHud(ctx, world);
+  drawHud(ctx, world, fx);
   if (overlay.hint) drawHint(ctx, overlay.hint, world.timeMs);
+  if (overlay.down) drawDown(ctx);
+  if (overlay.resume !== null) drawResume(ctx, overlay.resume);
   if (overlay.gameOver) drawGameOver(ctx, overlay.gameOver);
 }
 
@@ -142,16 +148,22 @@ function drawStreet(ctx: CanvasRenderingContext2D, streetTop: number): void {
 }
 
 function drawFloorWindows(ctx: CanvasRenderingContext2D, world: World, floor: number): void {
-  const count = windowCount(world.seed, floor);
+  const { count } = planOf(world, floor);
   for (let index = 0; index < count; index++) {
-    const rect = roundRect(windowRect(world.seed, floor, index, world.climb));
-    const state = world.windows.get(windowKey(floor, index));
+    const rect = roundRect(windowRect(count, floor, index, world.climb));
+    const variant = windowVariant(world.seed, floor, index);
+    const state = windowState(world, floor, index);
+    if (state === 'lit') drawGlow(ctx, rect);
     ctx.fillStyle = PALETTE.windowFrame;
     ctx.fillRect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2);
-    if (!state) drawDarkWindow(ctx, rect, deriveSeed(world.seed, floor * 8 + index));
-    else if (state.status === 'lit') drawLitWindow(ctx, rect, state, world);
-    else if (state.status === 'boosted') drawBoostedWindow(ctx, rect, state, world.timeMs);
-    else drawBurntWindow(ctx, rect, state);
+    const mark = markOf(world, floor, index);
+    if (state === 'dark') drawDarkWindow(ctx, rect, variant);
+    else if (state === 'lit') drawLitWindow(ctx, rect, variant, world.timeMs);
+    else if (state === 'boosted') {
+      drawBoostedWindow(ctx, rect, variant, world.timeMs - (mark?.boostedAtMs ?? 0));
+    } else drawMissedWindow(ctx, rect, variant);
+    const sinceMisTap = world.timeMs - (mark?.misTapAtMs ?? -Infinity);
+    if (sinceMisTap < MISTAP_FLASH_MS) drawMisTapFlash(ctx, rect, sinceMisTap);
   }
 }
 
@@ -159,13 +171,22 @@ function roundRect(r: Rect): Rect {
   return { x: Math.round(r.x), y: Math.round(r.y), w: r.w, h: r.h };
 }
 
-function drawDarkWindow(ctx: CanvasRenderingContext2D, r: Rect, hash: number): void {
+/** Warm light spilling onto the bricks around a lit window: lit is readable at a glance. */
+function drawGlow(ctx: CanvasRenderingContext2D, r: Rect): void {
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = PALETTE.windowWarm;
+  ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+  ctx.globalAlpha = 1;
+}
+
+function drawDarkWindow(ctx: CanvasRenderingContext2D, r: Rect, variant: number): void {
   ctx.fillStyle = PALETTE.windowDark;
   ctx.fillRect(r.x, r.y, r.w, r.h);
   // Glass glint, and curtains on some windows, so the wall does not look copy-pasted.
   ctx.fillStyle = PALETTE.windowDarkGlint;
   ctx.fillRect(r.x + 2, r.y + 2, 1, 4);
-  if (hash % 3 === 0) {
+  ctx.fillRect(r.x + 3, r.y + 2, 1, 2);
+  if (variant % 3 === 0) {
     ctx.fillRect(r.x, r.y, 4, r.h);
     ctx.fillRect(r.x + r.w - 4, r.y, 4, r.h);
   }
@@ -180,63 +201,54 @@ function drawStudent(
   drawSprite(ctx, sprite, STUDENT_COLORS, r.x + 1, r.y + 2, { flip: variant % 2 === 1 });
 }
 
-function drawLitWindow(ctx: CanvasRenderingContext2D, r: Rect, w: LitWindow, world: World): void {
-  const left = remainingFraction(w.litAtMs, world.timeMs, TUNING.legacyBurnoutMs);
-  // Yellow -> orange -> red as time runs out, blinking at the very end.
-  const color =
-    left > 0.5
-      ? PALETTE.windowLit
-      : left > 0.25
-        ? mixColor(PALETTE.windowWarm, PALETTE.windowLit, (left - 0.25) * 4)
-        : Math.floor(world.timeMs / 100) % 2 === 0
-          ? PALETTE.windowHot
-          : PALETTE.windowWarm;
-  // Pop-in: the light grows from the middle for the first 80 ms.
-  const age = world.timeMs - w.litAtMs;
-  const grow = Math.min(1, age / 80);
-  const h = Math.max(2, Math.round(r.h * grow));
-  ctx.fillStyle = color;
-  ctx.fillRect(r.x, r.y + Math.round((r.h - h) / 2), r.w, h);
-  if (grow >= 1) drawStudent(ctx, r, STUDENT_WORKING, w.variant);
-  // Timer bar on the ledge under the window.
-  ctx.fillStyle = PALETTE.windowFrame;
-  ctx.fillRect(r.x, r.y + r.h + 2, r.w, 2);
-  ctx.fillStyle = color;
-  ctx.fillRect(r.x, r.y + r.h + 2, Math.ceil(r.w * left), 2);
+function drawLitWindow(
+  ctx: CanvasRenderingContext2D,
+  r: Rect,
+  variant: number,
+  timeMs: number,
+): void {
+  // Warm light: brighter top, a warmer band at the bottom like a desk lamp.
+  ctx.fillStyle = PALETTE.windowLit;
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.fillStyle = PALETTE.windowWarm;
+  ctx.fillRect(r.x, r.y + r.h - 4, r.w, 4);
+  // The laptop screen flickers a little, so lit windows feel alive.
+  const typing = Math.floor((timeMs + variant * 37) / 300) % 2 === 0;
+  drawStudent(ctx, { ...r, y: r.y + (typing ? 0 : 1) }, STUDENT_WORKING, variant);
 }
 
 function drawBoostedWindow(
   ctx: CanvasRenderingContext2D,
   r: Rect,
-  w: LitWindow,
-  timeMs: number,
+  variant: number,
+  sinceMs: number,
 ): void {
-  const since = timeMs - (w.endedAtMs ?? timeMs);
-  const cheering = since < CHEER_MS;
+  const cheering = sinceMs < CHEER_MS;
   ctx.fillStyle = cheering
     ? PALETTE.windowBoosted
     : mixColor(PALETTE.windowBoosted, PALETTE.windowDark, 0.45);
   ctx.fillRect(r.x, r.y, r.w, r.h);
-  const bounce = cheering && Math.floor(since / 120) % 2 === 0 ? -1 : 0;
+  const bounce = cheering && Math.floor(sinceMs / 120) % 2 === 0 ? -1 : 0;
   drawStudent(
     ctx,
     { ...r, y: r.y + bounce },
     cheering ? STUDENT_CHEERING : STUDENT_WORKING,
-    w.variant,
+    variant,
   );
 }
 
-function drawBurntWindow(ctx: CanvasRenderingContext2D, r: Rect, w: LitWindow): void {
+/** Only visible for a moment, when the window is already almost off the screen. */
+function drawMissedWindow(ctx: CanvasRenderingContext2D, r: Rect, variant: number): void {
   ctx.fillStyle = PALETTE.windowBurnt;
   ctx.fillRect(r.x, r.y, r.w, r.h);
-  drawStudent(ctx, r, STUDENT_SLUMPED, w.variant);
-  // Red X across the window.
-  ctx.fillStyle = PALETTE.burnX;
-  for (let i = 0; i < 12; i++) {
-    const x = r.x + 3 + i;
-    ctx.fillRect(x, r.y + 5 + i, 2, 1);
-    ctx.fillRect(x, r.y + 16 - i, 2, 1);
-  }
+  drawStudent(ctx, r, STUDENT_SLUMPED, variant);
+}
+
+function drawMisTapFlash(ctx: CanvasRenderingContext2D, r: Rect, sinceMs: number): void {
+  ctx.globalAlpha = 0.85 * (1 - sinceMs / MISTAP_FLASH_MS);
+  ctx.fillStyle = PALETTE.windowHot;
+  ctx.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
+  ctx.globalAlpha = 1;
 }
 
 // ---- HUD ----
@@ -246,7 +258,7 @@ function formatTime(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-function drawHud(ctx: CanvasRenderingContext2D, world: World): void {
+function drawHud(ctx: CanvasRenderingContext2D, world: World, fx: Effects): void {
   ctx.fillStyle = PALETTE.hudBg;
   ctx.fillRect(0, 0, GAME_WIDTH, HUD_HEIGHT);
   const style = { color: PALETTE.text, scale: 2, shadow: PALETTE.textShadow };
@@ -260,11 +272,11 @@ function drawHud(ctx: CanvasRenderingContext2D, world: World): void {
     color: urgent ? PALETTE.accent : PALETTE.text,
   });
 
-  const max = TUNING.legacyMaxBurnouts;
-  const left = max - world.burnouts;
-  for (let i = 0; i < max; i++) {
-    const x = GAME_WIDTH - 4 - (max - i) * 9;
-    drawSprite(ctx, HEART, i < left ? HEART_FULL : HEART_EMPTY, x, 8);
+  const slots = heartSlots(world);
+  const wobble = fx.heartShakeMs > 0 ? (Math.floor(fx.heartShakeMs / 60) % 2 === 0 ? -1 : 1) : 0;
+  for (let i = 0; i < slots; i++) {
+    const x = GAME_WIDTH - 4 - (slots - i) * 9 + wobble;
+    drawSprite(ctx, HEART, i < world.hearts ? HEART_FULL : HEART_EMPTY, x, 8);
   }
 }
 
@@ -303,7 +315,39 @@ function drawGameOver(ctx: CanvasRenderingContext2D, info: NonNullable<Overlay['
     align: 'center',
     shadow,
   });
-  if (info.saving) {
-    drawText(ctx, 'SAVING...', cx, 200, { color: PALETTE.text, scale: 1, align: 'center' });
-  }
+}
+
+function dim(ctx: CanvasRenderingContext2D, alpha: number): void {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = PALETTE.black;
+  ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+  ctx.globalAlpha = 1;
+}
+
+/** Behind the revival question (the quiz session draws the question itself). */
+function drawDown(ctx: CanvasRenderingContext2D): void {
+  dim(ctx, 0.55);
+  drawText(ctx, 'OUT OF HEARTS!', GAME_WIDTH / 2, 60, {
+    color: PALETTE.windowHot,
+    scale: 2,
+    align: 'center',
+    shadow: PALETTE.textShadow,
+  });
+}
+
+function drawResume(ctx: CanvasRenderingContext2D, left: number): void {
+  dim(ctx, 0.35 * left);
+  const cx = GAME_WIDTH / 2;
+  drawText(ctx, 'BACK ONLINE!', cx, 120, {
+    color: PALETTE.windowBoosted,
+    scale: 2,
+    align: 'center',
+    shadow: PALETTE.textShadow,
+  });
+  drawSprite(ctx, HEART, HEART_FULL, cx - 7, 146, { scale: 2 });
+  // Shrinking bar: play resumes when it is empty.
+  ctx.fillStyle = PALETTE.windowFrame;
+  ctx.fillRect(cx - 30, 166, 60, 3);
+  ctx.fillStyle = PALETTE.windowBoosted;
+  ctx.fillRect(cx - 30, 166, Math.ceil(60 * left), 3);
 }
