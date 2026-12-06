@@ -8,8 +8,9 @@ import { api } from '../net/api';
 import { backoffMs, isRetryable, retryWithinDeadline, sleep, withTimeout } from './retry';
 import { browserSessionStorage, createRevivalStore } from './revivalStore';
 import { el, injectQuizStyles } from './styles';
+import { ARM_MS, WARNING_STEP_MS, warningLabels } from './revivalTiming';
 
-/** Time to answer before the round ends. */
+/** Time to answer before the round ends. Starts when the buttons accept taps. */
 export const ANSWER_MS = 20_000;
 /** How long the answer stays checked before we give up and end the round. */
 export const CHECK_TOTAL_MS = 8_000;
@@ -100,11 +101,9 @@ function createOverlay(): Overlay {
   return { root, title, body, status };
 }
 
-function startTimerBar(parent: HTMLElement): HTMLElement {
-  const bar = el('div', 'anq-timer');
+function startTimerBar(bar: HTMLElement): HTMLElement {
   const fill = el('div', 'anq-timer-fill');
   bar.append(fill);
-  parent.append(bar);
   void fill.offsetWidth; // Apply the start state first so the transition runs.
   fill.style.transition = `transform ${ANSWER_MS}ms linear`;
   fill.style.transform = 'scaleX(0)';
@@ -140,18 +139,44 @@ async function note(overlay: Overlay, text: string): Promise<RevivalOutcome> {
   return 'over';
 }
 
+/**
+ * Warns that a question is coming, with a 3-2-1 countdown. The player was tapping fast in the
+ * game, so this stops a reflex tap from landing on an answer. Taps here hit the overlay only.
+ */
+async function warnQuestionComing(overlay: Overlay): Promise<void> {
+  const count = el('p', 'anq-count');
+  count.setAttribute('aria-live', 'polite');
+  overlay.body.replaceChildren(
+    el('p', 'anq-warning', 'Question incoming!'),
+    el('p', 'anq-sub', 'Stop tapping. Read it, then pick your answer.'),
+    count,
+  );
+  for (const label of warningLabels()) {
+    count.textContent = label;
+    await sleep(WARNING_STEP_MS);
+  }
+  overlay.body.replaceChildren();
+}
+
 /** Shows the question; resolves with the player's choice, or null when time ran out. */
-function askQuestion(overlay: Overlay, question: Question) {
+async function askQuestion(overlay: Overlay, question: Question) {
   overlay.body.append(el('p', 'anq-question', question.text));
-  const fill = startTimerBar(overlay.body);
-  const list = el('div', 'anq-options');
+  const bar = el('div', 'anq-timer');
+  overlay.body.append(bar);
+  const list = el('div', 'anq-options anq-arming');
   const buttons = question.options.map((text) => {
     const button = el('button', 'anq-btn', text);
     button.type = 'button';
+    button.disabled = true; // Armed after ARM_MS, so a late reflex tap can't pick an answer.
     list.append(button);
     return button;
   });
   overlay.body.append(list);
+
+  await sleep(ARM_MS);
+  list.classList.remove('anq-arming');
+  buttons.forEach((b) => (b.disabled = false));
+  const fill = startTimerBar(bar);
 
   return new Promise<{ index: number; buttons: HTMLButtonElement[] } | null>((resolve) => {
     const timer = setTimeout(() => finish(null), ANSWER_MS);
@@ -171,9 +196,11 @@ function askQuestion(overlay: Overlay, question: Question) {
 }
 
 async function runRevival(runId: string, overlay: Overlay): Promise<RevivalOutcome> {
-  overlay.status.textContent = 'Loading...';
-  const question = await loadQuestion(runId, LATE_LOAD_MS);
-  overlay.status.textContent = '';
+  // The question loads (if it wasn't prefetched) while the warning counts down.
+  const [question] = await Promise.all([
+    loadQuestion(runId, LATE_LOAD_MS),
+    warnQuestionComing(overlay),
+  ]);
   if (!question) return note(overlay, "Couldn't reach the booth");
 
   const choice = await askQuestion(overlay, question);

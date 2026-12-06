@@ -30,6 +30,11 @@ const CSS = `
 .anq-timer { height: 10px; background: #0b0b1a; border: 2px solid #4a3b5a; }
 .anq-timer-fill { height: 100%; width: 100%; background: #ff8a3d; transform-origin: left center; }
 .anq-options { display: flex; flex-direction: column; gap: 10px; }
+.anq-options.anq-arming { opacity: 0.5; }
+.anq-warning { margin: 8px 0 0; text-align: center; font-size: 22px; font-weight: bold; color: #ff8a3d;
+  text-transform: uppercase; text-shadow: 2px 2px 0 #0b0b1a; }
+.anq-count { margin: 4px 0; text-align: center; font-size: 64px; font-weight: bold; color: #ffd166;
+  text-shadow: 4px 4px 0 #0b0b1a; }
 .anq-btn {
   font: inherit; font-size: 17px; font-weight: bold; text-align: left;
   min-height: 56px; padding: 12px 14px; cursor: pointer;
