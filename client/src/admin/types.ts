@@ -21,9 +21,16 @@ export const ADMIN_API = {
   settings: '/api/admin/settings',
   reset: '/api/admin/reset',
   exportCsv: '/api/admin/export.csv',
+  deleteEmails: '/api/admin/delete-emails',
+  allowReplay: '/api/admin/allow-replay',
 } as const;
 
+/** 'winners': finished runs with a tier, plus the current leader. */
+export type RunsFilter = 'all' | 'winners';
+
 export interface AdminRunDetails extends AdminRunRow {
+  /** Personal data: shown only on this PIN-protected page. null when deleted or released. */
+  email: string | null;
   shortCode: string;
   preset: PresetName;
   heartsLost: number;

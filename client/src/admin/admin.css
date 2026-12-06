@@ -309,3 +309,21 @@ tr.hidden-run td:nth-last-child(-n + 2) {
   opacity: 1;
   text-decoration: none;
 }
+
+button.warn {
+  background: #b9770e;
+}
+
+button.active {
+  outline: 3px solid #b8b8ff;
+}
+
+.filters {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+table.runs td.email {
+  user-select: all;
+}
