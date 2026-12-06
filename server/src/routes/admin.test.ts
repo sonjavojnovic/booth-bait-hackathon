@@ -236,7 +236,7 @@ describe('runs, hide and claim', () => {
     const start = await send(
       'POST',
       '/api/run/start',
-      { clientRunId: 's1', nickname: 'Busy' },
+      { clientRunId: 's1', nickname: 'Busy', email: 'busy@example.com' },
       {} as typeof AUTH,
     );
     const { runId } = start.json<StartRunResponse>();
@@ -287,7 +287,7 @@ describe('settings', () => {
     const start = await send(
       'POST',
       '/api/run/start',
-      { clientRunId: 'p1', nickname: 'Hardy' },
+      { clientRunId: 'p1', nickname: 'Hardy', email: 'hardy@example.com' },
       {} as typeof AUTH,
     );
     expect(start.json<StartRunResponse>().presetName).toBe('hard');
@@ -362,7 +362,7 @@ describe('reset', () => {
     const start = await send(
       'POST',
       '/api/run/start',
-      { clientRunId: 'n1', nickname: 'Late' },
+      { clientRunId: 'n1', nickname: 'Late', email: 'late@example.com' },
       {} as typeof AUTH,
     );
     expect(getRun(start.json<StartRunResponse>().runId, db)?.eventId).toBe(reset.eventId);
