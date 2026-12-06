@@ -24,14 +24,14 @@ A live scoreboard (`/board`) runs on a big screen and staff manage the day in `/
 
 ## Commands
 
-| What | Command |
-|---|---|
-| Install | `npm install` |
-| Run in development | `npm run dev` |
-| Build | `npm run build` |
-| Run tests | `npm test` |
-| Lint | `npm run lint` |
-| Run the production build | `npm start` |
+| What                     | Command         |
+| ------------------------ | --------------- |
+| Install                  | `npm install`   |
+| Run in development       | `npm run dev`   |
+| Build                    | `npm run build` |
+| Run tests                | `npm test`      |
+| Lint                     | `npm run lint`  |
+| Run the production build | `npm start`     |
 
 Before you say a task is done, run `npm run build`, `npm test` and `npm run lint` yourself and fix what fails.
 
@@ -39,14 +39,14 @@ Before you say a task is done, run `npm run build`, `npm test` and `npm run lint
 
 Each session may edit **only its own folders**. Four sessions run at the same time, so this is what stops merge conflicts.
 
-| Session | Branch | You may edit |
-|---|---|---|
-| S1 scaffold | `main` | everything (it runs first) |
-| S2 game | `s2-game` | `client/src/game/`, numeric values in `config/game.json` |
-| S3 server + board | `s3-server` | `server/src/routes/run.ts`, `board.ts`, `server/src/ws.ts`, `server/src/db.ts`, `client/src/board/` |
-| S4 revival + results | `s4-revival` | `client/src/quiz/` (revival overlay + results screen), `server/src/routes/quiz.ts`, `config/quiz.json` |
-| S5 admin | `s5-admin` | `client/src/admin/`, `server/src/routes/admin.ts`, `config/event.json` |
-| S6 booth | `s6-booth` | `client/public/`, `client/src/net/`, `scripts/`, root `package.json` scripts, README "Running at the booth" |
+| Session              | Branch       | You may edit                                                                                                |
+| -------------------- | ------------ | ----------------------------------------------------------------------------------------------------------- |
+| S1 scaffold          | `main`       | everything (it runs first)                                                                                  |
+| S2 game              | `s2-game`    | `client/src/game/`, numeric values in `config/game.json`                                                    |
+| S3 server + board    | `s3-server`  | `server/src/routes/run.ts`, `board.ts`, `server/src/ws.ts`, `server/src/db.ts`, `client/src/board/`         |
+| S4 revival + results | `s4-revival` | `client/src/quiz/` (revival overlay + results screen), `server/src/routes/quiz.ts`, `config/quiz.json`      |
+| S5 admin             | `s5-admin`   | `client/src/admin/`, `server/src/routes/admin.ts`, `config/event.json`                                      |
+| S6 booth             | `s6-booth`   | `client/public/`, `client/src/net/`, `scripts/`, root `package.json` scripts, README "Running at the booth" |
 
 - `shared/` is **frozen** after S1. Do not edit it.
 - **One authorized exception, contract v2 (hearts + revival):** only the S3 follow-up session (branch `s3-contract-v2`) may change `shared/`, the config schemas, the screen list in `client/src/main.ts`, the stub `client/src/quiz/revival.ts`, and make compile-only fixes elsewhere. It is merged to `main` and tagged `contract-v2` before the S2 follow-up (`s2-hearts`), the new S4 and the S5 follow-up start. Follow-up sessions work on the branch named in their prompt.
