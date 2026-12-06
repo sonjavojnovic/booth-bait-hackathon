@@ -1,0 +1,264 @@
+/* Big-screen scoreboard, landscape TV/laptop. Pixel look without a web font:
+   chunky monospace, uppercase, hard 0-blur shadows and square borders. */
+
+body.board-page {
+  --bg: #0b0b1a;
+  --panel: #16163a;
+  --line: #2e2e6e;
+  --text: #f4f4f8;
+  --muted: #8a8ac0;
+  --lit: #ffd23f;
+  --accent: #ff4fa3;
+  --shadow: #000;
+  background: var(--bg);
+  overflow: hidden;
+  font-family: 'Press Start 2P', ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+body.board-page main {
+  padding: 0;
+  height: 100%;
+}
+
+.board {
+  position: relative;
+  box-sizing: border-box;
+  height: 100vh;
+  padding: 2.5vh 3vw;
+  display: grid;
+  grid-template-columns: 1fr 30vw;
+  gap: 3vw;
+}
+
+.board-main,
+.board-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.board-title {
+  margin: 0 0 2vh;
+  font-size: 5vh;
+  color: var(--lit);
+  text-shadow: 0.5vh 0.5vh 0 var(--accent);
+}
+
+.leader-card {
+  border: 0.6vh solid var(--lit);
+  background: var(--panel);
+  box-shadow: 1vh 1vh 0 var(--shadow);
+  padding: 1.5vh 2vw;
+  margin-bottom: 2vh;
+}
+
+.leader-label {
+  font-size: 2.2vh;
+  color: var(--accent);
+}
+
+.leader-name {
+  font-size: 6.5vh;
+  color: var(--text);
+  text-transform: none;
+  margin: 0.5vh 0;
+}
+
+.leader-score {
+  font-size: 3.5vh;
+  color: var(--lit);
+}
+
+.section-title {
+  margin: 0 0 1vh;
+  font-size: 2.4vh;
+  color: var(--muted);
+}
+
+.top-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 2.9vh;
+}
+
+.top-table th {
+  text-align: left;
+  font-size: 1.8vh;
+  color: var(--muted);
+  padding: 0 1vw 0.6vh;
+}
+
+.top-table td {
+  padding: 0.55vh 1vw;
+  border-top: 0.3vh solid var(--line);
+}
+
+.top-table .rank {
+  width: 3em;
+  color: var(--muted);
+}
+
+.top-table tbody tr:nth-child(-n + 3) .rank {
+  color: var(--lit);
+}
+
+.top-table .name {
+  text-transform: none;
+}
+
+.top-table .num,
+.top-table th:nth-child(3),
+.top-table th:nth-child(4) {
+  text-align: right;
+}
+
+.top-table .score {
+  color: var(--lit);
+}
+
+.top-table tr.empty td {
+  color: var(--line);
+}
+
+.tier {
+  margin-left: 0.8em;
+  padding: 0.1em 0.4em;
+  font-size: 0.55em;
+  vertical-align: middle;
+  border: 0.25vh solid currentColor;
+}
+
+.tier-sticker {
+  color: var(--muted);
+}
+
+.tier-badge {
+  color: #4fd1ff;
+}
+
+.tier-plush {
+  color: var(--accent);
+}
+
+.board-side {
+  align-items: stretch;
+  gap: 2vh;
+}
+
+.scan-label {
+  text-align: center;
+  font-size: 3.5vh;
+  color: var(--lit);
+  text-shadow: 0.4vh 0.4vh 0 var(--accent);
+}
+
+.qr {
+  background: #fff;
+  padding: 1.2vh;
+  box-shadow: 1vh 1vh 0 var(--shadow);
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #000;
+}
+
+.qr svg {
+  width: 100%;
+  height: 100%;
+  shape-rendering: crispEdges;
+}
+
+.join-link {
+  text-align: center;
+  font-size: 1.8vh;
+  text-transform: none;
+  word-break: break-all;
+  color: var(--text);
+}
+
+.stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  border: 0.4vh solid var(--line);
+  background: var(--panel);
+  padding: 1vh 1vw;
+}
+
+.stat-value {
+  font-size: 4.5vh;
+  color: var(--lit);
+}
+
+.stat-label {
+  font-size: 1.8vh;
+  color: var(--muted);
+}
+
+.board-status {
+  position: absolute;
+  right: 1.5vw;
+  bottom: 1.5vh;
+  padding: 0.6vh 1vw;
+  font-size: 1.6vh;
+  background: #a1122c;
+  color: #fff;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+/* New score in the top 10 / new leader. steps() keeps the motion "pixel" style. */
+.top-table tr.is-new {
+  animation: new-row 2.4s steps(12, end);
+}
+
+.leader-card.is-new {
+  animation: new-leader 2.4s steps(12, end);
+}
+
+@keyframes new-row {
+  0% {
+    background: var(--lit);
+    color: var(--bg);
+    transform: translateX(-4vw);
+  }
+  25% {
+    transform: translateX(0);
+  }
+  60% {
+    background: var(--accent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@keyframes new-leader {
+  0%,
+  50% {
+    border-color: var(--accent);
+    transform: scale(1.04);
+  }
+  25%,
+  75% {
+    border-color: var(--lit);
+    transform: scale(1);
+  }
+}
+
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-table tr.is-new,
+  .leader-card.is-new,
+  .board-status {
+    animation: none;
+  }
+}
