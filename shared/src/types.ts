@@ -1,6 +1,7 @@
 // Core domain types shared by client and server.
 // FROZEN: request changes in docs/CONTRACT_REQUESTS.md.
 // Contract v2 (hearts + revival), authorized change applied 2026-12-06.
+// Contract v3 (email, one run per email), authorized change applied 2026-12-06.
 
 export type Tier = 'sticker' | 'badge' | 'plush';
 

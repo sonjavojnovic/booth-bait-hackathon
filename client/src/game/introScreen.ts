@@ -70,7 +70,8 @@ export function createIntroScreen({ router, view }: ScreenContext): Screen {
     form?.setBusy(true);
     const clientRunId = newClientRunId();
     status = 'connecting';
-    const current = startRunWithRetry(nickname, clientRunId, (s) => (status = s));
+    const email = ''; // TODO S2: email from the intro form
+    const current = startRunWithRetry(nickname, email, clientRunId, (s) => (status = s));
     attempt = current;
     current.promise.then(
       (res: StartRunResponse) => {
