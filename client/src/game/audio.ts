@@ -1,7 +1,7 @@
 // Tiny WebAudio sound effects made from oscillators: no audio files.
 // Browsers only allow audio after a user gesture, so call unlockAudio() from a tap handler.
 
-type Sound = 'boost' | 'burnout' | 'gameOver' | 'start';
+type Sound = 'boost' | 'buzz' | 'missed' | 'revived' | 'gameOver' | 'start';
 
 let audio: AudioContext | null = null;
 
@@ -50,9 +50,19 @@ export function playSound(sound: Sound): void {
         tone(audio, 'square', base * 1.5, base * 2, now + 0.05, 0.07, 0.04);
         break;
       }
-      case 'burnout':
+      case 'buzz':
+        // Short low buzz: tapped a window that was not lit.
+        boostPitch = 0;
+        tone(audio, 'square', 110, 90, now, 0.14, 0.06);
+        break;
+      case 'missed':
         boostPitch = 0;
         tone(audio, 'sawtooth', 220, 70, now, 0.25, 0.07);
+        break;
+      case 'revived':
+        tone(audio, 'square', 392, 392, now, 0.08, 0.05);
+        tone(audio, 'square', 523, 523, now + 0.09, 0.08, 0.05);
+        tone(audio, 'square', 784, 784, now + 0.18, 0.14, 0.05);
         break;
       case 'gameOver':
         tone(audio, 'triangle', 440, 220, now, 0.25, 0.1);

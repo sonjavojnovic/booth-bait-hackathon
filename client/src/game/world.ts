@@ -1,55 +1,71 @@
 // The game world: pure state + step function. No DOM, no drawing, no real clock.
 // The renderer reads it, the game screen feeds it time and taps, tests drive it with bots.
+//
+// Rules (contract v2): the player has hearts. Tapping a window that is not lit costs one;
+// a lit window that leaves the frame untapped costs one. Windows have no timers. At 0 hearts
+// the world stops ('down') and the game screen asks the revival question: revive() gives one
+// heart back and play continues, endRun() ends it. timeMs only counts active play.
 
 import type { DifficultyPreset } from '@allnighter/shared';
-import { hitTestWindow, isScrolledOff, windowCount, windowKey, type WindowRef } from './layout';
+import { floorPlan, type FloorPlan } from './building';
+import { hasLeftFrame, hitTestWindow, windowKey, type WindowRef } from './layout';
 import {
   climbSpeed,
-  isBurnedOut,
   momentumAfterBoost,
-  momentumAfterBurnout,
   momentumAfterDecay,
-  nextSpawnDelayMs,
-  pickSpawn,
+  momentumAfterHeartLost,
   TUNING,
-  type RunNumbers,
+  type RunSummary,
 } from './logic';
-import { createStream, STREAM, type Rng } from './rng';
 
-export type WindowStatus = 'lit' | 'boosted' | 'burnt';
+export type WindowState = 'dark' | 'lit' | 'boosted' | 'missed';
 
-export interface LitWindow extends WindowRef {
-  key: string;
-  status: WindowStatus;
-  litAtMs: number;
-  /** When it was boosted or burnt out. */
-  endedAtMs: number | null;
-  /** Picks the student pose and direction. */
-  variant: number;
+/** What happened to a window during the run. Untouched windows have no mark. */
+export interface WindowMark {
+  boostedAtMs: number | null;
+  /** Last tap that cost a heart on this window (for the red flash). */
+  misTapAtMs: number | null;
+  /** Left the frame lit and untapped. */
+  missedAtMs: number | null;
+  /** True when it left the frame lit during the revive grace: no heart lost. */
+  spared: boolean;
 }
 
-export type GameOverReason = 'burnouts' | 'time';
+/** playing -> down (0 hearts, waiting for the revival) -> playing or over. */
+export type WorldPhase = 'playing' | 'down' | 'over';
+export type GameOverReason = 'hearts' | 'time';
 
 export type WorldEvent =
-  | { type: 'lit'; window: LitWindow }
-  | { type: 'boost'; window: LitWindow }
-  | { type: 'burnout'; window: LitWindow; cause: 'timeout' | 'scrolled' }
-  | { type: 'gameOver'; reason: GameOverReason };
+  | { type: 'boost'; ref: WindowRef }
+  | { type: 'misTap'; ref: WindowRef }
+  | { type: 'missed'; ref: WindowRef }
+  | { type: 'outOfHearts' }
+  | { type: 'timeUp' };
 
 export interface World {
   readonly seed: number;
   readonly preset: DifficultyPreset;
+  /** Active play time in ms. Does not move while the world is down or over. */
   timeMs: number;
   /** Camera position in floors (fractional). */
   climb: number;
   momentum: number;
+  hearts: number;
   boosts: number;
-  burnouts: number;
-  nextSpawnAtMs: number;
-  /** Windows that are lit or recently ended, by windowKey(). Dark windows are not stored. */
-  windows: Map<string, LitWindow>;
+  misTaps: number;
+  missedWindows: number;
+  revivalsUsed: number;
+  /** Hearts won back with a correct revival answer. */
+  heartsGranted: number;
+  /** Set by revive(): until then a lit window leaving the frame costs no heart. */
+  graceUntilMs: number;
+  phase: WorldPhase;
   over: GameOverReason | null;
-  readonly spawnRng: Rng;
+  /** The highest floor whose windows have all left the frame and been checked. */
+  checkedFloor: number;
+  marks: Map<string, WindowMark>;
+  /** Cache of floorPlan() results. */
+  plans: Map<number, FloorPlan>;
 }
 
 export function createWorld(seed: number, preset: DifficultyPreset): World {
@@ -59,13 +75,41 @@ export function createWorld(seed: number, preset: DifficultyPreset): World {
     timeMs: 0,
     climb: 0,
     momentum: TUNING.momentumStart,
+    hearts: preset.maxHearts,
     boosts: 0,
-    burnouts: 0,
-    nextSpawnAtMs: TUNING.firstSpawnMs,
-    windows: new Map(),
+    misTaps: 0,
+    missedWindows: 0,
+    revivalsUsed: 0,
+    heartsGranted: 0,
+    graceUntilMs: -Infinity,
+    phase: 'playing',
     over: null,
-    spawnRng: createStream(seed, STREAM.spawn),
+    checkedFloor: 0,
+    marks: new Map(),
+    plans: new Map(),
   };
+}
+
+// ---- Reading the world ----
+
+export function planOf(world: World, floor: number): FloorPlan {
+  let plan = world.plans.get(floor);
+  if (!plan) {
+    plan = floorPlan(world.seed, floor, world.preset);
+    world.plans.set(floor, plan);
+  }
+  return plan;
+}
+
+export function windowState(world: World, floor: number, index: number): WindowState {
+  const mark = world.marks.get(windowKey(floor, index));
+  if (mark?.boostedAtMs != null) return 'boosted';
+  if (mark?.missedAtMs != null) return 'missed';
+  return planOf(world, floor).lit[index] ? 'lit' : 'dark';
+}
+
+export function markOf(world: World, floor: number, index: number): WindowMark | undefined {
+  return world.marks.get(windowKey(floor, index));
 }
 
 /** Whole floors climbed: the number sent to the server. */
@@ -73,11 +117,13 @@ export function floorsReached(world: World): number {
   return Math.floor(world.climb);
 }
 
-export function runNumbers(world: World): RunNumbers {
+export function runSummary(world: World): RunSummary {
   return {
     floors: floorsReached(world),
-    burnouts: world.burnouts,
-    survivalMs: Math.round(world.timeMs),
+    boosts: world.boosts,
+    misTaps: world.misTaps,
+    missedWindows: world.missedWindows,
+    durationMs: Math.round(world.timeMs),
   };
 }
 
@@ -85,14 +131,38 @@ export function currentSpeed(world: World): number {
   return climbSpeed(world.preset, world.timeMs, world.momentum);
 }
 
-export function litWindows(world: World): LitWindow[] {
-  return [...world.windows.values()].filter((w) => w.status === 'lit');
+/** Hearts the HUD has room for: maxHearts, or more if a revival gave an extra one. */
+export function heartSlots(world: World): number {
+  return Math.max(world.preset.maxHearts, world.hearts);
 }
 
-/** Advances the world by dtMs. Returns what happened, for effects and sounds. */
+// ---- Changing the world ----
+
+function markFor(world: World, ref: WindowRef): WindowMark {
+  const key = windowKey(ref.floor, ref.index);
+  let mark = world.marks.get(key);
+  if (!mark) {
+    mark = { boostedAtMs: null, misTapAtMs: null, missedAtMs: null, spared: false };
+    world.marks.set(key, mark);
+  }
+  return mark;
+}
+
+/** Takes one heart. At 0 the world goes down and waits for the revival. */
+function loseHeart(world: World, events: WorldEvent[]): void {
+  world.hearts -= 1;
+  world.momentum = momentumAfterHeartLost(world.momentum);
+  if (world.hearts <= 0) {
+    world.hearts = 0;
+    world.phase = 'down';
+    events.push({ type: 'outOfHearts' });
+  }
+}
+
+/** Advances the world by dtMs of active play. Returns what happened, for effects and sounds. */
 export function stepWorld(world: World, dtMs: number): WorldEvent[] {
-  if (world.over) return [];
-  const dt = Math.min(dtMs, world.preset.maxRunMs - world.timeMs);
+  if (world.phase !== 'playing') return [];
+  const dt = Math.max(0, Math.min(dtMs, world.preset.maxRunMs - world.timeMs));
   const events: WorldEvent[] = [];
 
   // Speed at the START of the step: never overshoots the server's maxPlausibleFloors().
@@ -100,86 +170,108 @@ export function stepWorld(world: World, dtMs: number): WorldEvent[] {
   world.timeMs += dt;
   world.momentum = momentumAfterDecay(world.momentum, dt);
 
-  spawnDueWindows(world, events);
-  burnOutExpiredWindows(world, events);
-  pruneOldWindows(world);
-  checkGameOver(world, events);
+  checkWindowsLeavingFrame(world, events);
+  if (world.phase === 'playing' && world.timeMs >= world.preset.maxRunMs) {
+    world.phase = 'over';
+    world.over = 'time';
+    events.push({ type: 'timeUp' });
+  }
+  pruneOldFloors(world);
   return events;
 }
 
-function spawnDueWindows(world: World, events: WorldEvent[]): void {
-  while (world.timeMs >= world.nextSpawnAtMs) {
-    world.nextSpawnAtMs += nextSpawnDelayMs(world.preset, world.nextSpawnAtMs, world.spawnRng);
-    if (litWindows(world).length >= TUNING.maxLitWindows) continue;
-    const ref = pickSpawn(
-      {
-        climb: world.climb,
-        speed: currentSpeed(world),
-        burnoutMs: TUNING.legacyBurnoutMs,
-        windowCount: (floor) => windowCount(world.seed, floor),
-        isTaken: (r) => world.windows.has(windowKey(r.floor, r.index)),
-      },
-      world.spawnRng,
-    );
-    if (!ref) continue;
-    const window: LitWindow = {
-      ...ref,
-      key: windowKey(ref.floor, ref.index),
-      status: 'lit',
-      litAtMs: world.timeMs,
-      endedAtMs: null,
-      variant: Math.floor(world.spawnRng() * 4),
-    };
-    world.windows.set(window.key, window);
-    events.push({ type: 'lit', window });
+/**
+ * Every lit, untapped window that has fully left the frame costs one heart, exactly once.
+ * Stops as soon as hearts reach 0: what is left is checked after the revival (inside the grace).
+ */
+function checkWindowsLeavingFrame(world: World, events: WorldEvent[]): void {
+  while (hasLeftFrame(world.checkedFloor + 1, world.climb)) {
+    const floor = world.checkedFloor + 1;
+    const plan = planOf(world, floor);
+    for (let index = 0; index < plan.count; index++) {
+      if (windowState(world, floor, index) !== 'lit') continue;
+      if (world.phase !== 'playing') return;
+      const mark = markFor(world, { floor, index });
+      mark.missedAtMs = world.timeMs;
+      if (world.timeMs < world.graceUntilMs) {
+        mark.spared = true;
+        continue;
+      }
+      world.missedWindows += 1;
+      events.push({ type: 'missed', ref: { floor, index } });
+      loseHeart(world, events);
+    }
+    world.checkedFloor = floor;
   }
 }
 
-function burnOutExpiredWindows(world: World, events: WorldEvent[]): void {
-  for (const window of world.windows.values()) {
-    if (window.status !== 'lit') continue;
-    const timedOut = isBurnedOut(window.litAtMs, world.timeMs, TUNING.legacyBurnoutMs);
-    const scrolled = isScrolledOff(window.floor, world.climb);
-    if (!timedOut && !scrolled) continue;
-    window.status = 'burnt';
-    window.endedAtMs = world.timeMs;
-    world.burnouts += 1;
-    world.momentum = momentumAfterBurnout(world.momentum);
-    events.push({ type: 'burnout', window, cause: timedOut ? 'timeout' : 'scrolled' });
+/** Forgets floors far below the screen, so the maps stay small. */
+function pruneOldFloors(world: World): void {
+  const below = world.checkedFloor - 3;
+  for (const floor of world.plans.keys()) if (floor < below) world.plans.delete(floor);
+  for (const key of world.marks.keys()) {
+    if (Number(key.split(':')[0]) < below) world.marks.delete(key);
   }
 }
 
-/** Forgets ended windows that are far below the screen, so the map stays small. */
-function pruneOldWindows(world: World): void {
-  for (const [key, window] of world.windows) {
-    if (window.status !== 'lit' && window.floor < world.climb - 3) world.windows.delete(key);
+/**
+ * A tap on a window. Lit -> Air boost. Dark or already boosted -> one heart lost.
+ * A repeat tap on a window boosted moments ago is ignored (see TUNING.doubleTapGraceMs).
+ */
+export function tapWindow(world: World, ref: WindowRef): WorldEvent[] {
+  if (world.phase !== 'playing') return [];
+  const state = windowState(world, ref.floor, ref.index);
+  const mark = markFor(world, ref);
+  if (state === 'lit') {
+    mark.boostedAtMs = world.timeMs;
+    world.boosts += 1;
+    world.momentum = momentumAfterBoost(world.momentum);
+    return [{ type: 'boost', ref }];
   }
+  const boostedJustNow =
+    mark.boostedAtMs != null && world.timeMs - mark.boostedAtMs < TUNING.doubleTapGraceMs;
+  if (boostedJustNow) return [];
+  mark.misTapAtMs = world.timeMs;
+  world.misTaps += 1;
+  const events: WorldEvent[] = [{ type: 'misTap', ref }];
+  loseHeart(world, events);
+  return events;
 }
 
-function checkGameOver(world: World, events: WorldEvent[]): void {
-  if (world.burnouts >= TUNING.legacyMaxBurnouts) world.over = 'burnouts';
-  else if (world.timeMs >= world.preset.maxRunMs) world.over = 'time';
-  if (world.over) events.push({ type: 'gameOver', reason: world.over });
+/** Handles a tap at internal coordinates. A tap on a wall or the sky does nothing. */
+export function tapAt(world: World, x: number, y: number): WorldEvent[] {
+  if (world.phase !== 'playing') return [];
+  const isLit = (r: WindowRef): boolean => windowState(world, r.floor, r.index) === 'lit';
+  const ref = hitTestWindow(world.climb, (f) => planOf(world, f).count, x, y, isLit);
+  return ref ? tapWindow(world, ref) : [];
 }
 
-/** Gives an Air boost to a lit window. Returns null if the window is not lit. */
-export function boostWindow(world: World, key: string): WorldEvent | null {
-  if (world.over) return null;
-  const window = world.windows.get(key);
-  if (!window || window.status !== 'lit') return null;
-  window.status = 'boosted';
-  window.endedAtMs = world.timeMs;
-  world.boosts += 1;
-  world.momentum = momentumAfterBoost(world.momentum);
-  return { type: 'boost', window };
+// ---- Revival ----
+
+/** True when the world is down and the preset still allows a revival question. */
+export function canRevive(world: World): boolean {
+  return world.phase === 'down' && world.revivalsUsed < world.preset.maxRevivals;
 }
 
-/** Handles a tap at internal coordinates. Returns the boost event, or null on a miss. */
-export function tapAt(world: World, x: number, y: number): WorldEvent | null {
-  if (world.over) return null;
-  const isLit = (r: WindowRef): boolean =>
-    world.windows.get(windowKey(r.floor, r.index))?.status === 'lit';
-  const ref = hitTestWindow(world.seed, world.climb, x, y, isLit);
-  if (!ref) return null;
-  return boostWindow(world, windowKey(ref.floor, ref.index));
+/** Uses up one revival (call when the question is shown). False if none is left. */
+export function useRevival(world: World): boolean {
+  if (!canRevive(world)) return false;
+  world.revivalsUsed += 1;
+  return true;
+}
+
+/** Correct answer: one heart back, play continues with a short grace. */
+export function revive(world: World): void {
+  if (world.phase !== 'down') return;
+  world.hearts = 1;
+  world.heartsGranted += 1;
+  world.phase = 'playing';
+  world.graceUntilMs = world.timeMs + TUNING.reviveGraceMs;
+}
+
+/** Wrong answer, no revival left, or offline: the run is over. */
+export function endRun(world: World): void {
+  if (world.phase === 'over') return;
+  world.phase = 'over';
+  world.over = 'hearts';
 }
