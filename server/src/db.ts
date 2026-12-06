@@ -54,6 +54,11 @@ export interface RunRow {
   revival_answer: number | null;
   revival_correct: 0 | 1 | null;
   revival_answered_at: number | null;
+  /**
+   * Contract v3: normalized email (personal data), or NULL for older runs, deleted emails and
+   * released runs. Only the admin session may show it; toRun and toBoardEntry never copy it.
+   */
+  email: string | null;
 }
 
 /** Columns added by contract v2 (hearts + revival). Nothing is dropped. */
@@ -123,6 +128,15 @@ const MIGRATIONS: Array<string | ((db: Db) => void)> = [
   `,
   // Contract v2: hearts + revival. Additive only; the old burnouts column stays.
   (db) => addMissingColumns(db, 'runs', V2_COLUMNS),
+  // Contract v3: one run per email per event. Existing rows keep email NULL. The partial
+  // unique index is the race-safe backstop behind the checks in startRunOnce.
+  (db) => {
+    addMissingColumns(db, 'runs', { email: 'TEXT' });
+    db.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS runs_event_email ON runs(event_id, email)
+       WHERE email IS NOT NULL`,
+    );
+  },
 ];
 
 /** Opens (and migrates) a database. Pass ':memory:' in tests. */
@@ -166,10 +180,15 @@ function prepareStatements(db: Db) {
       'SELECT * FROM events WHERE archived_at IS NULL ORDER BY id DESC LIMIT 1',
     ),
     insertEvent: db.prepare('INSERT INTO events (name, started_at) VALUES (?, ?)'),
-    insertRunIfNew: db.prepare(
-      `INSERT INTO runs (id, client_run_id, event_id, nickname, seed, started_at, preset)
-       VALUES (@id, @clientRunId, @eventId, @nickname, @seed, @startedAt, @preset)
-       ON CONFLICT(client_run_id) DO NOTHING`,
+    // No OR IGNORE / ON CONFLICT: that would also swallow an email clash silently.
+    insertRun: db.prepare(
+      `INSERT INTO runs (id, client_run_id, event_id, nickname, seed, started_at, preset, email)
+       VALUES (@id, @clientRunId, @eventId, @nickname, @seed, @startedAt, @preset, @email)`,
+    ),
+    emailInEvent: db.prepare('SELECT 1 FROM runs WHERE event_id = ? AND email = ? LIMIT 1'),
+    deleteAllEmails: db.prepare('UPDATE runs SET email = NULL WHERE email IS NOT NULL'),
+    releaseEmail: db.prepare(
+      'UPDATE runs SET email = NULL WHERE id = ? AND finished_at IS NULL AND email IS NOT NULL',
     ),
     runById: db.prepare('SELECT * FROM runs WHERE id = ?'),
     runByClientRunId: db.prepare('SELECT * FROM runs WHERE client_run_id = ?'),
@@ -286,16 +305,71 @@ export interface NewRun {
   seed: number;
   startedAt: number;
   preset: PresetName;
+  /** Normalized email (see email.ts). Omitted or null only in tests and older callers. */
+  email?: string | null;
+}
+
+export type CreateRunResult = { kind: 'run'; row: RunRow } | { kind: 'emailTaken' };
+
+function isUniqueError(error: unknown): error is Error & { code: string } {
+  return (
+    error instanceof Error && (error as { code?: unknown }).code === 'SQLITE_CONSTRAINT_UNIQUE'
+  );
 }
 
 /**
- * Inserts the run unless a run with the same clientRunId exists, then returns the stored row.
- * Calling it twice with the same clientRunId returns the first run (idempotent).
+ * Creates a run, in one transaction:
+ * 1. a run with this clientRunId exists -> return it (idempotent retry, even if the email differs);
+ * 2. else a run in this event already has this email -> emailTaken;
+ * 3. else insert and return the new row.
+ * The unique index runs_event_email backs up step 2 if two connections race.
+ */
+export function startRunOnce(run: NewRun, db: Db = getDb()): CreateRunResult {
+  const s = stmts(db);
+  return db.transaction((): CreateRunResult => {
+    const existing = s.runByClientRunId.get(run.clientRunId) as RunRow | undefined;
+    if (existing) return { kind: 'run', row: existing };
+    const email = run.email ?? null;
+    if (email !== null && s.emailInEvent.get(run.eventId, email)) return { kind: 'emailTaken' };
+    try {
+      s.insertRun.run({ ...run, email });
+    } catch (error) {
+      if (!isUniqueError(error)) throw error;
+      if (error.message.includes('runs.email')) return { kind: 'emailTaken' };
+      const raced = s.runByClientRunId.get(run.clientRunId) as RunRow | undefined;
+      if (raced) return { kind: 'run', row: raced };
+      throw error;
+    }
+    return { kind: 'run', row: s.runByClientRunId.get(run.clientRunId) as RunRow };
+  })();
+}
+
+/**
+ * startRunOnce for callers that expect a row (tests of other sessions create runs without an
+ * email this way). Throws RunStateError('conflict') if the email already played.
  */
 export function createRunOnce(run: NewRun, db: Db = getDb()): RunRow {
-  const s = stmts(db);
-  s.insertRunIfNew.run(run);
-  return s.runByClientRunId.get(run.clientRunId) as RunRow;
+  const result = startRunOnce(run, db);
+  if (result.kind === 'emailTaken') {
+    throw new RunStateError('conflict', 'This email already played in this event');
+  }
+  return result.row;
+}
+
+// ---- Personal data (called by the admin session in server/src/routes/admin.ts) ----
+
+/** Sets every stored email to NULL, in every event. Returns the number of runs changed. */
+export function deleteAllEmails(db: Db = getDb()): number {
+  return stmts(db).deleteAllEmails.run().changes;
+}
+
+/**
+ * Frees the email of an unfinished run (a phone died mid-run), so that person can start again.
+ * Finished runs keep their email because they may have a prize. Returns true if an email was
+ * freed, false for an unknown or finished run or a run without an email.
+ */
+export function allowReplay(runId: string, db: Db = getDb()): boolean {
+  return stmts(db).releaseEmail.run(runId).changes > 0;
 }
 
 /** What the finish route stores. Score and tier come later, from finalizeRun. */

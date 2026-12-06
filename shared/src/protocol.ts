@@ -1,6 +1,9 @@
 // HTTP and WebSocket contract between client and server.
 // FROZEN: request changes in docs/CONTRACT_REQUESTS.md.
 // Contract v2 (hearts + revival), authorized change applied 2026-12-06.
+// Contract v3 (email, one run per email), authorized change applied 2026-12-06.
+// The email appears only in StartRunRequest and the admin types: never in Run, BoardEntry,
+// BoardSnapshot or anything the board, game or results screens read.
 //
 // Idempotency: every POST body carries `clientRunId`. Sending the same request
 // twice must return the same result and must not create a second row.
@@ -31,6 +34,10 @@ export const ROUTES = {
   adminReset: '/api/admin/reset',
   adminClaimPrize: '/api/admin/claim-prize',
   adminHideRun: '/api/admin/hide-run',
+  /** POST: clears every stored email (all events). Implemented by the admin session. */
+  adminDeleteEmails: '/api/admin/delete-emails',
+  /** POST: frees the email of an unfinished run so that person can start again. */
+  adminAllowReplay: '/api/admin/allow-replay',
 } as const;
 
 /** withId('/api/run/:id/quiz', 'abc') === '/api/run/abc/quiz' */
@@ -49,7 +56,15 @@ export interface IdempotentBody {
 /** Body of every non-2xx response. */
 export interface ApiError {
   error: string;
-  code: 'bad_request' | 'not_found' | 'implausible' | 'unauthorized' | 'conflict' | 'server_error';
+  code:
+    | 'bad_request'
+    | 'not_found'
+    | 'implausible'
+    | 'unauthorized'
+    | 'conflict'
+    | 'server_error'
+    /** 409 on POST /api/run/start: this email already played in the current event. */
+    | 'email_already_played';
 }
 
 export interface HealthResponse {
@@ -60,6 +75,11 @@ export interface HealthResponse {
 
 export interface StartRunRequest extends IdempotentBody {
   nickname: string;
+  /**
+   * Personal data: stored on the server only (trimmed, lower case), one run per email per event.
+   * Never keep it in localStorage, sessionStorage or the retry outbox.
+   */
+  email: string;
 }
 
 export interface StartRunResponse {
@@ -144,6 +164,12 @@ export type BoardServerMessage =
 export interface AdminRunRow {
   runId: string;
   nickname: string;
+  /**
+   * Normalized email, or null (older runs, deleted emails, released runs). Admin only.
+   * TODO(S5): optional only so admin.ts compiles until the admin session fills it; then
+   * make it required (`email: string | null`).
+   */
+  email?: string | null;
   score: number;
   floors: number;
   revivalCorrect: 0 | 1 | null;
@@ -213,4 +239,29 @@ export interface HideRunRequest extends IdempotentBody {
 export interface HideRunResponse {
   runId: string;
   hidden: boolean;
+}
+
+/** POST /api/admin/delete-emails: sets every stored email to NULL, in every event. */
+export interface DeleteEmailsRequest extends IdempotentBody {
+  /** Staff type DELETE to confirm. */
+  confirm: 'DELETE';
+}
+
+export interface DeleteEmailsResponse {
+  /** Runs whose email was cleared. */
+  cleared: number;
+}
+
+/**
+ * POST /api/admin/allow-replay: for an unfinished run (a phone died mid-run), frees its email
+ * so the same person can start again. Finished runs keep their email (they may have a prize).
+ */
+export interface AllowReplayRequest extends IdempotentBody {
+  runId: string;
+}
+
+export interface AllowReplayResponse {
+  runId: string;
+  /** True if an email was freed; false for a finished run or a run without an email. */
+  released: boolean;
 }
