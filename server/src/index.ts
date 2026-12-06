@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { ROUTES, type HealthResponse } from '@allnighter/shared';
 import { loadConfig } from '@allnighter/shared/config';
 import { initAppState } from './appState';
@@ -42,9 +42,23 @@ async function serveClientBuild(app: FastifyInstance): Promise<void> {
     app.log.info('client/dist not found: run `npm run build` (in dev, use the Vite server)');
     return;
   }
-  await app.register(fastifyStatic, { root: paths.clientDist });
+  await app.register(fastifyStatic, {
+    root: paths.clientDist,
+    cacheControl: false,
+    setHeaders: setCacheHeaders,
+  });
   app.get('/board', (_request, reply) => reply.sendFile('board.html'));
   app.get('/admin', (_request, reply) => reply.sendFile('admin.html'));
+}
+
+/**
+ * (S6) Hashed build files in /assets never change: phones keep them for a year.
+ * Everything else (HTML, sw.js, manifest, icons) is revalidated on every load (ETag -> 304),
+ * so a new build shows up right away.
+ */
+function setCacheHeaders(reply: FastifyReply, path: string): void {
+  const hashedAsset = /[\\/]assets[\\/]/.test(path);
+  reply.header('cache-control', hashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache');
 }
 
 main().catch((error: unknown) => {

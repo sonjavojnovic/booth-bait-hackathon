@@ -12,11 +12,18 @@
   },
   "scripts": {
     "dev": "concurrently -k -n server,client -c blue,green \"npm run dev -w server\" \"npm run dev -w client\"",
-    "build": "npm run build --workspaces",
+    "build": "npm run build --workspaces && tsc -p scripts",
     "start": "npm start -w server",
-    "test": "vitest run",
+    "test": "vitest run && vitest run --config scripts/vitest.config.ts",
     "lint": "eslint . && prettier --check .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "booth": "node --import tsx scripts/booth.ts",
+    "loadtest": "node --import tsx scripts/loadtest.ts",
+    "restart-test": "node --import tsx scripts/restart-test.ts",
+    "backup": "node --import tsx scripts/backup.ts",
+    "reset-day": "node --import tsx scripts/reset-day.ts",
+    "icons": "node --import tsx scripts/make-icons.ts",
+    "size": "node --import tsx scripts/bundle-size.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

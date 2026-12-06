@@ -1,22 +1,24 @@
 // The 'results' screen: sends POST /api/run/:id/finish (retrying until the server answers),
 // then shows the server's score, rank and merch tier card for the booth staff.
+// One run per person: there is no Play again, and nothing here leads back to the intro
+// except a reload with no run data (the intro form and the server decide what happens then).
 
-import type { FinishRunResponse } from '@allnighter/shared';
 import { GAME_HEIGHT, GAME_WIDTH } from '../canvas';
 import type { Screen, ScreenContext } from '../main';
 import { api } from '../net/api';
 import { backoffMs, errorStatus, sleep, withTimeout } from './retry';
 import {
-  buildResultsView,
   finishBody,
   INITIAL_RESULTS_STATE,
   isSaving,
   onFinishError,
   onFinishSuccess,
   parseResultsInput,
-  savingMessage,
+  resultsModel,
   type ResultsInput,
+  type ResultsModel,
   type ResultsState,
+  type ResultsView,
 } from './resultsState';
 import { el, injectQuizStyles } from './styles';
 
@@ -32,10 +34,7 @@ export function createResultsScreen({ router, view }: ScreenContext): Screen {
   function render(state: ResultsState, input: ResultsInput): void {
     if (!root) return;
     const panel = el('div', 'anq-panel');
-    if (state.kind === 'saving') panel.append(...savingContent(state.failures));
-    else if (state.kind === 'shown') panel.append(...shownContent(input.runId, state.result));
-    else panel.append(...errorContent(state.kind));
-    if (state.kind !== 'saving') panel.append(playAgainButton(() => router.go('intro')));
+    panel.append(...content(resultsModel(state, input.runId)));
     root.replaceChildren(panel);
   }
 
@@ -84,22 +83,16 @@ export function createResultsScreen({ router, view }: ScreenContext): Screen {
   };
 }
 
-function savingContent(failures: number): HTMLElement[] {
-  const status = el('p', 'anq-status', savingMessage(failures));
+function content(model: ResultsModel): HTMLElement[] {
+  if (model.kind === 'shown') return shownContent(model.view);
+  const status = el('p', 'anq-status', model.kind === 'saving' ? model.status : model.message);
   status.setAttribute('aria-live', 'polite');
-  return [el('h2', 'anq-title', 'Run over!'), status];
+  const nodes = [el('h2', 'anq-title', model.title), status];
+  if (model.kind === 'problem') nodes.push(el('p', 'anq-code anq-code-center', model.shortCode));
+  return nodes;
 }
 
-function errorContent(kind: 'rejected' | 'lost'): HTMLElement[] {
-  const text =
-    kind === 'rejected'
-      ? 'That run looked off, try again.'
-      : "We couldn't save that run, try again.";
-  return [el('h2', 'anq-title', 'Hmm...'), el('p', 'anq-status', text)];
-}
-
-function shownContent(runId: string, result: FinishRunResponse): HTMLElement[] {
-  const v = buildResultsView(runId, result);
+function shownContent(v: ResultsView): HTMLElement[] {
   const nodes: HTMLElement[] = [];
   if (v.banner) nodes.push(el('p', 'anq-banner', v.banner));
   nodes.push(el('h2', 'anq-title', 'Final score'), el('p', 'anq-score', v.score));
@@ -123,13 +116,6 @@ function shownContent(runId: string, result: FinishRunResponse): HTMLElement[] {
     card.append(el('span', 'anq-card-show', 'Show this screen at the booth'));
   }
   card.append(el('span', 'anq-code', v.shortCode));
-  nodes.push(card);
+  nodes.push(card, el('p', 'anq-closing', v.closing));
   return nodes;
-}
-
-function playAgainButton(onClick: () => void): HTMLButtonElement {
-  const button = el('button', 'anq-btn anq-primary', 'Play again');
-  button.type = 'button';
-  button.addEventListener('click', onClick);
-  return button;
 }

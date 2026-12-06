@@ -9,12 +9,15 @@ import {
   onFinishError,
   onFinishSuccess,
   parseResultsInput,
+  resultsModel,
   revivalLabel,
   savingMessage,
   shortCode,
+  closingLine,
   tierCard,
   type ResultsState,
 } from './resultsState';
+import resultsScreenSource from './resultsScreen.ts?raw';
 
 const SUMMARY = { floors: 12, boosts: 20, misTaps: 1, missedWindows: 2, durationMs: 31_250 };
 const INPUT = { runId: 'ab12-cd34-ef56', clientRunId: 'client-1', summary: SUMMARY };
@@ -93,6 +96,7 @@ describe('results view', () => {
       rank: '#3',
       card: { className: 'badge', title: 'Badge', label: 'You won a' },
       shortCode: 'AB12CD',
+      closing: 'Thanks for playing! Show this screen at the booth to collect your prize.',
     });
   });
 
@@ -111,12 +115,71 @@ describe('results view', () => {
   it('has a card for every tier and for no tier', () => {
     expect(tierCard('sticker').title).toBe('Sticker');
     expect(tierCard('plush').className).toBe('plush');
-    expect(tierCard(null).className).toBe('none');
+    expect(tierCard(null)).toEqual({
+      className: 'none',
+      title: 'No prize this time',
+      label: 'Thanks for playing!',
+    });
+  });
+
+  it('closes with a booth line, different without a tier', () => {
+    expect(closingLine('plush')).toMatch(/collect your prize/);
+    expect(closingLine(null)).toBe('Thanks for playing! Come say hi at the booth.');
+    expect(buildResultsView('x', { ...RESULT, tier: null }).closing).toBe(closingLine(null));
   });
 
   it('formats time and short codes', () => {
     expect(formatSurvival(0)).toBe('0.0 s');
     expect(formatSurvival(60_000)).toBe('60.0 s');
     expect(shortCode('3f1e-c4a9-0000')).toBe('3F1EC4');
+  });
+});
+
+describe('results model (one run per person)', () => {
+  const RUN_ID = 'ab12-cd34-ef56';
+  const STATES: ResultsState[] = [
+    INITIAL_RESULTS_STATE,
+    { kind: 'saving', failures: 3 },
+    { kind: 'shown', result: RESULT },
+    { kind: 'shown', result: { ...RESULT, tier: null } },
+    { kind: 'rejected' },
+    { kind: 'lost' },
+  ];
+
+  it('keeps showing "Saving your score..." while saving', () => {
+    expect(resultsModel(INITIAL_RESULTS_STATE, RUN_ID)).toEqual({
+      kind: 'saving',
+      title: 'Run over!',
+      status: 'Saving your score...',
+    });
+  });
+
+  it('sends a rejected run to the booth staff with the short code', () => {
+    expect(resultsModel({ kind: 'rejected' }, RUN_ID)).toEqual({
+      kind: 'problem',
+      title: 'Hmm...',
+      message: 'That run looked off. Please talk to the booth staff.',
+      shortCode: 'AB12CD',
+    });
+    expect(resultsModel({ kind: 'lost' }, RUN_ID)).toMatchObject({
+      kind: 'problem',
+      message: expect.stringMatching(/talk to the booth staff/) as string,
+    });
+  });
+
+  it('has no Play again or any other action in any state', () => {
+    for (const state of STATES) {
+      const model = resultsModel(state, RUN_ID);
+      expect(JSON.stringify(model)).not.toMatch(/play again|try again/i);
+      expect(model).not.toHaveProperty('actions');
+      expect(model).not.toHaveProperty('button');
+    }
+  });
+
+  it('the screen has no button and only goes to the intro when opened without a run', () => {
+    expect(resultsScreenSource).not.toMatch(/'button'|playAgain|Play again'/);
+    const goes = resultsScreenSource.match(/router\.go\(/g) ?? [];
+    expect(goes).toHaveLength(1);
+    expect(resultsScreenSource).toMatch(/if \(!input\) \{\s*router\.go\('intro'\)/);
   });
 });

@@ -42,7 +42,6 @@ const CSS = `
 .anq-btn.anq-right { background: #7ff0c8; }
 .anq-btn.anq-wrong { background: #ff4d6d; color: #f4f4f8; }
 .anq-btn.anq-dim { opacity: 0.45; }
-.anq-primary { text-align: center; background: #ff8a3d; }
 .anq-status { min-height: 20px; margin: 0; text-align: center; font-size: 15px; color: #f4f4f8; }
 .anq-explain { margin: 0; font-size: 14px; line-height: 1.4; color: #bfe6ff; }
 .anq-good { color: #7ff0c8; }
@@ -71,6 +70,8 @@ const CSS = `
 .anq-card-show { font-size: 16px; font-weight: bold; text-align: center; }
 .anq-code { font-size: 24px; font-weight: bold; letter-spacing: 4px;
   padding: 2px 10px; background: #f4f4f8; color: #0b0b1a; border: 2px solid #0b0b1a; }
+.anq-code-center { align-self: center; margin: 0; }
+.anq-closing { margin: 4px 0 0; text-align: center; font-size: 16px; font-weight: bold; line-height: 1.4; }
 `;
 
 export function injectQuizStyles(): void {

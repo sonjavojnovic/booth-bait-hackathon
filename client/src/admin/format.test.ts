@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barHeights, percent, presetDetails, revivalLabel } from './format';
+import { barHeights, percent, presetDetails, replayMessage, revivalLabel } from './format';
 
 describe('admin format helpers', () => {
   it('formats shares as percent', () => {
@@ -35,5 +35,11 @@ describe('admin format helpers', () => {
     ).toEqual([50, 100]);
     expect(barHeights([{ start: 0, count: 0 }])).toEqual([0]);
     expect(barHeights([])).toEqual([]);
+  });
+
+  it('explains the allow-replay result', () => {
+    expect(replayMessage('Owl', true, true)).toBe('Owl: released, they can play again');
+    expect(replayMessage('Owl', false, true)).toBe("Owl: already finished, can't release");
+    expect(replayMessage('Owl', false, false)).toBe('Owl: no email stored, nothing to release');
   });
 });

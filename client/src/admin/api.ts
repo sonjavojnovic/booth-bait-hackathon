@@ -2,13 +2,20 @@
 // Admin runs on the booth laptop or a staff phone on good Wi-Fi, so there is no retry queue:
 // a failed click shows an error and staff simply click again (all POSTs are idempotent).
 
-import { ADMIN_PIN_HEADER, withId, type ApiError } from '@allnighter/shared';
+import {
+  ADMIN_PIN_HEADER,
+  withId,
+  type AllowReplayResponse,
+  type ApiError,
+  type DeleteEmailsResponse,
+} from '@allnighter/shared';
 import {
   ADMIN_API,
   type AdminRunDetails,
   type AdminSettingsDetails,
   type AdminStatsDetails,
   type ResetDetailsResponse,
+  type RunsFilter,
   type SettingsUpdate,
 } from './types';
 
@@ -53,8 +60,20 @@ const clickId = (): string => crypto.randomUUID();
 export function adminApi(pin: string) {
   return {
     stats: () => json<AdminStatsDetails>(pin, 'GET', ADMIN_API.stats),
-    runs: (q: string) =>
-      json<{ runs: AdminRunDetails[] }>(pin, 'GET', `${ADMIN_API.runs}?q=${encodeURIComponent(q)}`),
+    runs: (q: string, filter: RunsFilter) =>
+      json<{ runs: AdminRunDetails[] }>(
+        pin,
+        'GET',
+        `${ADMIN_API.runs}?${new URLSearchParams({ q, filter }).toString()}`,
+      ),
+    allowReplay: (runId: string) =>
+      json<AllowReplayResponse>(pin, 'POST', ADMIN_API.allowReplay, {
+        clientRunId: clickId(),
+        runId,
+      }),
+    /** Sends what staff typed; the server only accepts DELETE. */
+    deleteEmails: (clientRunId: string, confirm: string) =>
+      json<DeleteEmailsResponse>(pin, 'POST', ADMIN_API.deleteEmails, { clientRunId, confirm }),
     hideRun: (runId: string, hidden: boolean) =>
       json<AdminRunDetails>(pin, 'POST', withId(ADMIN_API.hideRun, runId), {
         clientRunId: clickId(),
