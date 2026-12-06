@@ -76,3 +76,46 @@ Template:
 - Local workaround: server/src/routes/run.ts reads `rateLimit` straight from config/event.json
   (`readRateLimitSettings`, TODO(S3)) because the zod schema drops unknown keys. Without the key
   the default 300 / 10 s applies. After the change, read `appState.config.event.rateLimit` instead.
+
+## Admin v2 routes and types
+
+- Session: S5 (branch `s5-admin`)
+- File(s): shared/src/protocol.ts, client/src/net/api.ts (S6), docs/ARCHITECTURE.md (API table)
+- What: move the admin types from `server/src/routes/admin.ts` / `client/src/admin/types.ts` into
+  protocol.ts: `AdminRunDetails` (AdminRunRow + shortCode, preset, heartsLost, misTaps,
+  missedWindows, boosts, survivalMs, claimedAt), `AdminStatsDetails` (+ eventStartedAt, players,
+  averageScore, averageFloor, revivalSuccessRate, runsPer15Min, leader, activePreset, joinUrl),
+  `AdminSettingsDetails` (+ tiers, revivalTopics, presets, topics), `SettingsUpdate`, and
+  `ResetRequest.confirm: string` (required: the current event name typed by staff). Add to
+  `ROUTES`: `adminRuns: '/api/admin/runs'` (GET `?q=`), `adminHideRunById: '/api/admin/run/:id/hide'`
+  (`{ clientRunId, hidden }`), `adminClaimRun: '/api/admin/run/:id/claim'` (`{ clientRunId, claimed }`),
+  `adminExportCsv: '/api/admin/export.csv'`, `adminPublicUrl: '/api/admin/public-url'` (`{ url }`).
+  Settings is also `PUT`. Then `api.admin.reset` in net/api.ts must send `confirm`.
+- Why: the S5 task asked for more stats, search, claim toggle with time, revival topics and CSV,
+  which the frozen admin types do not have.
+- Local workaround: both sides define the same types locally (TODO(S5) markers). The old contract
+  routes (`POST settings`, `claim-prize`, `hide-run`) still work. `POST reset` without `confirm`
+  answers 400, so the reset in net/api.ts does not work until it sends `confirm`.
+
+## Revival question topics (for S4) and short run code on the results screen
+
+- Session: S5
+- File(s): server/src/routes/quiz.ts, client/src/quiz/ (S4)
+- What: (1) pick the revival question only from `getRevivalTopics()` exported by
+  `server/src/routes/admin.ts` (setting key `revivalTopics`, all topics when unset; admin makes sure
+  at least one chosen topic has questions). (2) show the run's short code
+  `runId.slice(0, 6).toUpperCase()` on the results screen, so staff can find the run in admin
+  (search accepts nickname or code) when handing out the prize.
+- Why: staff choose the revival topics in admin; two players can share a nickname.
+- Local workaround: none; until then every topic can come up and staff search by nickname.
+
+## Launch script posts the tunnel link (for S6)
+
+- Session: S5
+- File(s): scripts/ (S6)
+- What: when the tunnel starts or restarts, run
+  `curl -s -X POST http://127.0.0.1:$PORT/api/admin/public-url -H 'content-type: application/json' -d '{"url":"https://....trycloudflare.com"}'`
+  straight to the server port (not through Vite or the tunnel). No PIN is needed from 127.0.0.1
+  without `CF-Connecting-IP` / `X-Forwarded-For`. Answers `{ joinUrl }`; the board refreshes.
+- Why: the board QR code must follow a new tunnel link without a restart.
+- Local workaround: none needed; the link is runtime only and resets to `PUBLIC_URL` on restart.
