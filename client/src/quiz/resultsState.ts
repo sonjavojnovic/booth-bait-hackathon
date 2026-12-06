@@ -2,6 +2,7 @@
 // and the text the screen shows. No DOM here, so it is easy to test.
 
 import type { FinishRunRequest, FinishRunResponse, Tier } from '@allnighter/shared';
+import { academyCard, showAcademyWhileSaving, type AcademyCard } from './academy';
 
 /** What the game passes to router.go('results', ...). */
 export interface ResultsInput {
@@ -153,29 +154,48 @@ export function buildResultsView(runId: string, result: FinishRunResponse): Resu
 /**
  * Everything the results screen draws, for each state. It has no actions on purpose:
  * one run per person, so there is no Play again and nothing leads back to the intro.
+ * The only link is the JetBrains Academy card (opens in a new tab).
  */
 export type ResultsModel =
-  | { kind: 'saving'; title: string; status: string }
-  | { kind: 'shown'; view: ResultsView }
-  | { kind: 'problem'; title: string; message: string; shortCode: string };
+  | { kind: 'saving'; title: string; status: string; academy: AcademyCard | null }
+  | { kind: 'shown'; view: ResultsView; academy: AcademyCard }
+  | { kind: 'problem'; title: string; message: string; shortCode: string; academy: AcademyCard };
+
+export interface ResultsModelOptions {
+  /** How long the score has been saving (only used in the saving state). */
+  savingForMs?: number;
+  /** Official logo URL; empty shows the bold "JetBrains Academy" text. */
+  logoUrl?: string;
+}
 
 const PROBLEM_MESSAGES: Record<'rejected' | 'lost', string> = {
   rejected: 'That run looked off. Please talk to the booth staff.',
   lost: "We couldn't save that run. Please talk to the booth staff.",
 };
 
-export function resultsModel(state: ResultsState, runId: string): ResultsModel {
+export function resultsModel(
+  state: ResultsState,
+  runId: string,
+  { savingForMs = 0, logoUrl = '' }: ResultsModelOptions = {},
+): ResultsModel {
+  const academy = academyCard(logoUrl);
   switch (state.kind) {
     case 'saving':
-      return { kind: 'saving', title: 'Run over!', status: savingMessage(state.failures) };
+      return {
+        kind: 'saving',
+        title: 'Run over!',
+        status: savingMessage(state.failures),
+        academy: showAcademyWhileSaving(savingForMs) ? academy : null,
+      };
     case 'shown':
-      return { kind: 'shown', view: buildResultsView(runId, state.result) };
+      return { kind: 'shown', view: buildResultsView(runId, state.result), academy };
     default:
       return {
         kind: 'problem',
         title: 'Hmm...',
         message: PROBLEM_MESSAGES[state.kind],
         shortCode: shortCode(runId),
+        academy,
       };
   }
 }

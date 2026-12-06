@@ -6,6 +6,8 @@
 import { GAME_HEIGHT, GAME_WIDTH } from '../canvas';
 import type { Screen, ScreenContext } from '../main';
 import { api } from '../net/api';
+import { ACADEMY_AFTER_SAVING_MS } from './academy';
+import { ACADEMY_LOGO_URL, academyCardElement } from './academyView';
 import { backoffMs, errorStatus, sleep, withTimeout } from './retry';
 import {
   finishBody,
@@ -30,16 +32,28 @@ export function createResultsScreen({ router, view }: ScreenContext): Screen {
   let root: HTMLElement | null = null;
   /** Bumped on every enter/leave so an old retry loop stops touching the screen. */
   let session = 0;
+  let savingSince = 0;
+  let academyTimer: ReturnType<typeof setTimeout> | undefined;
 
   function render(state: ResultsState, input: ResultsInput): void {
     if (!root) return;
+    const model = resultsModel(state, input.runId, {
+      savingForMs: Date.now() - savingSince,
+      logoUrl: ACADEMY_LOGO_URL,
+    });
     const panel = el('div', 'anq-panel');
-    panel.append(...content(resultsModel(state, input.runId)));
+    panel.append(...content(model));
+    if (model.academy) panel.append(academyCardElement(model.academy));
     root.replaceChildren(panel);
   }
 
   async function saveLoop(input: ResultsInput, mySession: number): Promise<void> {
     let state = INITIAL_RESULTS_STATE;
+    savingSince = Date.now();
+    // Weak signal: after 5 s of saving, show the Academy card under the saving message.
+    academyTimer = setTimeout(() => {
+      if (isSaving(state) && mySession === session) render(state, input);
+    }, ACADEMY_AFTER_SAVING_MS);
     render(state, input);
     while (isSaving(state) && mySession === session) {
       try {
@@ -57,6 +71,7 @@ export function createResultsScreen({ router, view }: ScreenContext): Screen {
         }
       }
     }
+    clearTimeout(academyTimer);
     if (mySession === session) render(state, input);
   }
 
@@ -77,6 +92,7 @@ export function createResultsScreen({ router, view }: ScreenContext): Screen {
     },
     leave() {
       session += 1;
+      clearTimeout(academyTimer);
       root?.remove();
       root = null;
     },

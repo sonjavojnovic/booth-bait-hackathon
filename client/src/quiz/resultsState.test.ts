@@ -18,6 +18,7 @@ import {
   type ResultsState,
 } from './resultsState';
 import resultsScreenSource from './resultsScreen.ts?raw';
+import { ACADEMY_URL } from './academy';
 
 const SUMMARY = { floors: 12, boosts: 20, misTaps: 1, missedWindows: 2, durationMs: 31_250 };
 const INPUT = { runId: 'ab12-cd34-ef56', clientRunId: 'client-1', summary: SUMMARY };
@@ -151,11 +152,12 @@ describe('results model (one run per person)', () => {
       kind: 'saving',
       title: 'Run over!',
       status: 'Saving your score...',
+      academy: null,
     });
   });
 
   it('sends a rejected run to the booth staff with the short code', () => {
-    expect(resultsModel({ kind: 'rejected' }, RUN_ID)).toEqual({
+    expect(resultsModel({ kind: 'rejected' }, RUN_ID)).toMatchObject({
       kind: 'problem',
       title: 'Hmm...',
       message: 'That run looked off. Please talk to the booth staff.',
@@ -181,5 +183,41 @@ describe('results model (one run per person)', () => {
     const goes = resultsScreenSource.match(/router\.go\(/g) ?? [];
     expect(goes).toHaveLength(1);
     expect(resultsScreenSource).toMatch(/if \(!input\) \{\s*router\.go\('intro'\)/);
+  });
+});
+
+describe('results model: JetBrains Academy card', () => {
+  const RUN_ID = 'ab12-cd34-ef56';
+  const LOGO = '/assets/jetbrains-academy-text-white.svg';
+  const FINAL: Array<[string, ResultsState]> = [
+    ['saved with a tier', { kind: 'shown', result: RESULT }],
+    ['saved without a tier', { kind: 'shown', result: { ...RESULT, tier: null } }],
+    ['rejected (422)', { kind: 'rejected' }],
+    ['lost', { kind: 'lost' }],
+  ];
+
+  it.each(FINAL)('shows the academy link when %s', (_name, state) => {
+    const { academy } = resultsModel(state, RUN_ID, { logoUrl: LOGO });
+    expect(academy).not.toBeNull();
+    expect(academy?.link).toEqual({
+      href: ACADEMY_URL,
+      label: 'Explore JetBrains Academy',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    });
+    expect(academy?.showLogo).toBe(true);
+  });
+
+  it('shows it under the saving message only after 5 s of saving', () => {
+    const saving: ResultsState = { kind: 'saving', failures: 2 };
+    expect(resultsModel(saving, RUN_ID, { savingForMs: 4999, logoUrl: LOGO }).academy).toBeNull();
+    const later = resultsModel(saving, RUN_ID, { savingForMs: 5000, logoUrl: LOGO });
+    expect(later.kind).toBe('saving');
+    expect(later.academy?.link.href).toBe(ACADEMY_URL);
+  });
+
+  it('falls back to the bold wordmark when the logo URL is empty', () => {
+    const { academy } = resultsModel({ kind: 'shown', result: RESULT }, RUN_ID, { logoUrl: '' });
+    expect(academy).toMatchObject({ showLogo: false, name: 'JetBrains Academy' });
   });
 });
