@@ -7,6 +7,8 @@
 // heart back and play continues, endRun() ends it. timeMs only counts active play.
 // The building waits at the street until the player taps the first lit window: before
 // that nothing moves, no time passes and a tap on a dark window costs nothing.
+// There is no time limit: the climb speeds up and more windows light up the higher you get,
+// until the hearts run out. maxRunMs (15 min) is only a backstop ('time' end, "Sunrise!").
 
 import type { DifficultyPreset } from '@allnighter/shared';
 import { floorPlan, type FloorPlan } from './building';
@@ -16,6 +18,7 @@ import {
   momentumAfterBoost,
   momentumAfterDecay,
   momentumAfterHeartLost,
+  speedLevel,
   TUNING,
   type RunSummary,
 } from './logic';
@@ -41,6 +44,7 @@ export type WorldEvent =
   | { type: 'boost'; ref: WindowRef }
   | { type: 'misTap'; ref: WindowRef }
   | { type: 'missed'; ref: WindowRef }
+  | { type: 'speedUp'; level: number }
   | { type: 'outOfHearts' }
   | { type: 'timeUp' };
 
@@ -169,11 +173,14 @@ export function stepWorld(world: World, dtMs: number): WorldEvent[] {
   if (world.phase !== 'playing' || !world.started) return [];
   const dt = Math.max(0, Math.min(dtMs, world.preset.maxRunMs - world.timeMs));
   const events: WorldEvent[] = [];
+  const levelBefore = speedLevel(world.preset, world.timeMs);
 
   // Speed at the START of the step: never overshoots the server's maxPlausibleFloors().
   world.climb += (currentSpeed(world) * dt) / 1000;
   world.timeMs += dt;
   world.momentum = momentumAfterDecay(world.momentum, dt);
+  const level = speedLevel(world.preset, world.timeMs);
+  if (level > levelBefore) events.push({ type: 'speedUp', level });
 
   checkWindowsLeavingFrame(world, events);
   if (world.phase === 'playing' && world.timeMs >= world.preset.maxRunMs) {
@@ -188,6 +195,8 @@ export function stepWorld(world: World, dtMs: number): WorldEvent[] {
 /**
  * Every lit, untapped window that has fully left the frame costs one heart, exactly once.
  * Stops as soon as hearts reach 0: what is left is checked after the revival (inside the grace).
+ * Checking starts at floor 1: the ground floor (with the starter window) never costs a heart,
+ * even if the player started on a higher window and left the starter untapped.
  */
 function checkWindowsLeavingFrame(world: World, events: WorldEvent[]): void {
   while (hasLeftFrame(world.checkedFloor + 1, world.climb)) {
@@ -229,7 +238,10 @@ export function tapWindow(world: World, ref: WindowRef): WorldEvent[] {
   if (!world.started && state !== 'lit') return []; // Not started yet: only a lit window counts.
   const mark = markFor(world, ref);
   if (state === 'lit') {
-    world.started = true;
+    if (!world.started) {
+      world.started = true;
+      world.graceUntilMs = world.timeMs + TUNING.startGraceMs;
+    }
     mark.boostedAtMs = world.timeMs;
     world.boosts += 1;
     world.momentum = momentumAfterBoost(world.momentum);

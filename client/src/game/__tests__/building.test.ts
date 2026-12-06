@@ -1,6 +1,6 @@
 import { litChanceForFloor } from '@allnighter/shared';
 import { describe, expect, it } from 'vitest';
-import { FIRST_LIT_FLOOR, floorPlan, litCount, windowRange } from '../building';
+import { floorPlan, litCount, starterIndex, windowRange } from '../building';
 import { TEST_PRESET as preset } from './fixtures';
 
 describe('lit pattern', () => {
@@ -16,15 +16,24 @@ describe('lit pattern', () => {
     expect(a).not.toEqual(b);
   });
 
-  it('the ground floor is a lobby without windows', () => {
-    expect(floorPlan(7, 0, preset)).toEqual({ count: 0, lit: [] });
+  it('the ground floor has 2-3 windows with exactly one lit: the starter', () => {
+    const counts = new Set<number>();
+    for (let seed = 0; seed < 200; seed++) {
+      const plan = floorPlan(seed, 0, preset);
+      counts.add(plan.count);
+      expect(plan.count).toBeGreaterThanOrEqual(2);
+      expect(plan.count).toBeLessThanOrEqual(3);
+      expect(litCount(plan)).toBe(1);
+      expect(plan.lit[starterIndex(plan)]).toBe(true);
+    }
+    expect([...counts].sort()).toEqual([2, 3]);
   });
 
-  it('the first floors above the lobby are dark, so nothing is missed at the start', () => {
-    for (let seed = 0; seed < 50; seed++) {
-      for (let floor = 1; floor < FIRST_LIT_FLOOR; floor++) {
-        expect(litCount(floorPlan(seed, floor, preset))).toBe(0);
-      }
+  it('floors 1 and 2 always have a lit window, even with a zero lit chance', () => {
+    const dark = { ...preset, litChanceStart: 0, litChancePerFloor: 0, litChanceMax: 0 };
+    for (let seed = 0; seed < 200; seed++) {
+      expect(litCount(floorPlan(seed, 1, dark))).toBeGreaterThan(0);
+      expect(litCount(floorPlan(seed, 2, dark))).toBeGreaterThan(0);
     }
   });
 
@@ -40,12 +49,12 @@ describe('lit pattern', () => {
   it('most floors have a lit window, and never two dark floors in a row', () => {
     const sparse = { ...preset, litChanceStart: 0.05, litChancePerFloor: 0, litChanceMax: 0.05 };
     let withLit = 0;
-    for (let floor = FIRST_LIT_FLOOR; floor < 1000; floor++) {
+    for (let floor = 0; floor < 1000; floor++) {
       const hasLit = litCount(floorPlan(3, floor, sparse)) > 0;
       if (hasLit) withLit++;
       if (!hasLit) expect(litCount(floorPlan(3, floor + 1, sparse))).toBeGreaterThan(0);
     }
-    expect(withLit / (1000 - FIRST_LIT_FLOOR)).toBeGreaterThan(0.5);
+    expect(withLit / 1000).toBeGreaterThan(0.5);
   });
 
   it('follows litChanceForFloor: more lit windows higher up', () => {
@@ -63,7 +72,7 @@ describe('lit pattern', () => {
     // The "at least one on even floors" rule adds a little on top of litChanceMax.
     expect(high).toBeGreaterThan(litChanceForFloor(1000, preset) - 0.03);
     expect(high).toBeLessThan(litChanceForFloor(1000, preset) + 0.06);
-    expect(share(FIRST_LIT_FLOOR, 8)).toBeLessThan(high);
+    expect(share(3, 30)).toBeLessThan(high);
   });
 
   it('keeps the window count to what fits on a floor', () => {

@@ -4,8 +4,8 @@ You are a coding agent working with a small, inexperienced student team. Follow 
 
 ## What this project is
 
-ALL-NIGHTER is a 60-second mobile web game for a JetBrains booth at a student hackathon.
-Players scan a QR code and tap lit dorm windows to give students an "Air boost". They have 3 hearts: tapping a window that is not lit costs a heart, and a lit window that scrolls out of the frame untapped costs a heart (windows have no timers). When hearts reach 0, exactly one revival question pops up: correct = +1 heart and play continues, wrong = game over. Then a results screen with score, rank and merch tier. There is no end-of-game quiz.
+ALL-NIGHTER is an endless mobile web game (no time limit; a first round lasts about a minute) for a JetBrains booth at a student hackathon.
+Players scan a QR code and tap lit dorm windows to give students an "Air boost". They have 3 hearts: tapping a window that is not lit costs a heart, and a lit window that scrolls out of the frame untapped costs a heart (windows have no timers). When hearts reach 0, exactly one revival question pops up: correct = +1 heart and play continues, wrong = game over. Then a results screen with score, rank and merch tier. There is no end-of-game quiz and no Play again: before the game the player enters a nickname and an email, and each email plays once per event.
 A live scoreboard (`/board`) runs on a big screen and staff manage the day in `/admin`.
 
 ## Read this first
@@ -24,14 +24,14 @@ A live scoreboard (`/board`) runs on a big screen and staff manage the day in `/
 
 ## Commands
 
-| What                     | Command         |
-| ------------------------ | --------------- |
-| Install                  | `npm install`   |
-| Run in development       | `npm run dev`   |
-| Build                    | `npm run build` |
-| Run tests                | `npm test`      |
-| Lint                     | `npm run lint`  |
-| Run the production build | `npm start`     |
+| What | Command |
+|---|---|
+| Install | `npm install` |
+| Run in development | `npm run dev` |
+| Build | `npm run build` |
+| Run tests | `npm test` |
+| Lint | `npm run lint` |
+| Run the production build | `npm start` |
 
 Before you say a task is done, run `npm run build`, `npm test` and `npm run lint` yourself and fix what fails.
 
@@ -39,17 +39,18 @@ Before you say a task is done, run `npm run build`, `npm test` and `npm run lint
 
 Each session may edit **only its own folders**. Four sessions run at the same time, so this is what stops merge conflicts.
 
-| Session              | Branch       | You may edit                                                                                                |
-| -------------------- | ------------ | ----------------------------------------------------------------------------------------------------------- |
-| S1 scaffold          | `main`       | everything (it runs first)                                                                                  |
-| S2 game              | `s2-game`    | `client/src/game/`, numeric values in `config/game.json`                                                    |
-| S3 server + board    | `s3-server`  | `server/src/routes/run.ts`, `board.ts`, `server/src/ws.ts`, `server/src/db.ts`, `client/src/board/`         |
-| S4 revival + results | `s4-revival` | `client/src/quiz/` (revival overlay + results screen), `server/src/routes/quiz.ts`, `config/quiz.json`      |
-| S5 admin             | `s5-admin`   | `client/src/admin/`, `server/src/routes/admin.ts`, `config/event.json`                                      |
-| S6 booth             | `s6-booth`   | `client/public/`, `client/src/net/`, `scripts/`, root `package.json` scripts, README "Running at the booth" |
+| Session | Branch | You may edit |
+|---|---|---|
+| S1 scaffold | `main` | everything (it runs first) |
+| S2 game | `s2-game` | `client/src/game/`, numeric values in `config/game.json` |
+| S3 server + board | `s3-server` | `server/src/routes/run.ts`, `board.ts`, `server/src/ws.ts`, `server/src/db.ts`, `client/src/board/` |
+| S4 revival + results | `s4-revival` | `client/src/quiz/` (revival overlay + results screen), `server/src/routes/quiz.ts`, `config/quiz.json` |
+| S5 admin | `s5-admin` | `client/src/admin/`, `server/src/routes/admin.ts`, `config/event.json` |
+| S6 booth | `s6-booth` | `client/public/`, `client/src/net/`, `scripts/`, root `package.json` scripts, README "Running at the booth" |
 
 - `shared/` is **frozen** after S1. Do not edit it.
 - **One authorized exception, contract v2 (hearts + revival):** only the S3 follow-up session (branch `s3-contract-v2`) may change `shared/`, the config schemas, the screen list in `client/src/main.ts`, the stub `client/src/quiz/revival.ts`, and make compile-only fixes elsewhere. It is merged to `main` and tagged `contract-v2` before the S2 follow-up (`s2-hearts`), the new S4 and the S5 follow-up start. Follow-up sessions work on the branch named in their prompt.
+- **Second authorized exception, contract v3 (email, one run per email):** only the S3 contract v3 session (branch `s3-contract-v3`) may change `shared/src/protocol.ts` and `shared/src/types.ts` for this, plus compile-only fixes in `client/src/game/runApi.ts` and `introScreen.ts`. It is merged to `main` and tagged `contract-v3` before the S2 part C, S4, S5 and S6 follow-ups use it.
 - If you need a change in `shared/` or in another session's folder, stop and write the request in `docs/CONTRACT_REQUESTS.md` (what, why, which file). A human applies it. Continue with a small local workaround marked `TODO`.
 - If you find a bug in someone else's folder, write it in `TODO.md` with exact steps to reproduce. Do not fix it yourself.
 - Tests go next to the code you own.
@@ -63,7 +64,11 @@ Each session may edit **only its own folders**. Four sessions run at the same ti
 - `POST /api/run/:id/finish` ends the run and returns the score. Only the results screen sends it, and it retries until it gets an answer.
 - **Weak mobile data is normal.** Every POST carries a `clientRunId` and must be idempotent: sending it twice gives the same result. Failed requests go into the retry queue in `client/src/net/api.ts`. No screen may hang forever; show "Saving..." and keep retrying. The revival question is prefetched at run start so it shows offline; if its answer can't reach the server within ~8 s, the round ends instead of hanging.
 - Players reach the server through a Cloudflare tunnel, so use the `CF-Connecting-IP` header for the client IP.
-- The only user data is a nickname. Do not collect anything else.
+- **Personal data:** players give a nickname and an email. Collect nothing else.
+  - The email is stored on the server only (`runs.email`), normalized (trimmed, lowercase). The server allows one run per email per event and answers `409 email_already_played` with a friendly message. A retried start with the same `clientRunId` returns the same run.
+  - Never send the email to `/board`, the WebSocket, the game or results screens, or any log. Only `/admin` (PIN) and its CSV export show it.
+  - Never store the email in `localStorage` or `sessionStorage`, and never put it in the retry outbox.
+  - Staff can delete all emails in one click in `/admin` ("Delete email data").
 
 ## Code style
 

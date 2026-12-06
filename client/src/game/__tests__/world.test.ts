@@ -1,20 +1,26 @@
-import { maxPlausibleFloors, type DifficultyPreset } from '@allnighter/shared';
+import { litChanceForFloor, maxPlausibleFloors, type DifficultyPreset } from '@allnighter/shared';
 import { describe, expect, it } from 'vitest';
+import game from '../../../../config/game.json';
 import { GAME_HEIGHT } from '../../canvas';
+import { litCount, starterIndex } from '../building';
 import {
+  BASE_Y,
   FLOOR_HEIGHT,
   hasLeftFrame,
   HUD_HEIGHT,
   windowKey,
   windowRect,
   WINDOW_HEIGHT,
+  WINDOW_TOP_OFFSET,
 } from '../layout';
 import { heartsLost, TUNING } from '../logic';
 import {
   canRevive,
   createWorld,
+  currentSpeed,
   endRun,
   floorsReached,
+  markOf,
   planOf,
   revive,
   runSummary,
@@ -91,6 +97,94 @@ describe('start', () => {
       const world = createWorld(seed, preset);
       expect(() => findWindow(world, 'lit')).not.toThrow();
     }
+  });
+});
+
+/** The climb at which the windows of `floor` have just left the bottom of the screen. */
+function leaveClimb(floor: number): number {
+  return floor + 1 + (GAME_HEIGHT - BASE_Y - WINDOW_TOP_OFFSET) / FLOOR_HEIGHT;
+}
+
+/** Starts the climb the way a player does: a tap on the starter window. */
+function tapStarter(world: World): void {
+  const plan = planOf(world, 0);
+  expect(tapWindow(world, { floor: 0, index: starterIndex(plan) })[0]?.type).toBe('boost');
+}
+
+describe('start grace and the ground floor', () => {
+  const roomy = { ...preset, maxHearts: 100 };
+
+  it('the first tap on the starter window starts the climb', () => {
+    const world = createWorld(7, roomy);
+    tapStarter(world);
+    expect(world.started).toBe(true);
+    expect(world.graceUntilMs).toBe(TUNING.startGraceMs);
+  });
+
+  it('a lit window that leaves the frame inside the start grace costs nothing', () => {
+    const world = createWorld(7, roomy);
+    tapStarter(world);
+    world.climb = leaveClimb(1) - 1e-6;
+    const events = runFor(world, 50);
+    expect(world.timeMs).toBeLessThan(TUNING.startGraceMs);
+    expect(hasLeftFrame(1, world.climb)).toBe(true);
+    expect(events.filter((e) => e.type === 'missed')).toEqual([]);
+    expect(world.missedWindows).toBe(0);
+    expect(world.hearts).toBe(roomy.maxHearts);
+    const litIndex = planOf(world, 1).lit.indexOf(true);
+    expect(markOf(world, 1, litIndex)?.spared).toBe(true);
+  });
+
+  it('one that leaves after the start grace costs one heart', () => {
+    const world = createWorld(7, roomy);
+    tapStarter(world);
+    runFor(world, TUNING.startGraceMs + 100);
+    expect(hasLeftFrame(1, world.climb)).toBe(false);
+    world.climb = leaveClimb(1) - 1e-6;
+    runFor(world, 50);
+    const lit = litCount(planOf(world, 1));
+    expect(lit).toBeGreaterThan(0);
+    expect(world.missedWindows).toBe(lit);
+    expect(world.hearts).toBe(roomy.maxHearts - lit);
+  });
+
+  it('the starter window may leave the frame untapped without costing a heart', () => {
+    const world = createWorld(7, roomy);
+    // Start on a higher lit window instead of the starter.
+    const plan1 = planOf(world, 1);
+    tapWindow(world, { floor: 1, index: plan1.lit.indexOf(true) });
+    expect(world.started).toBe(true);
+    const events = runFor(world, 10_000);
+    expect(hasLeftFrame(0, world.climb)).toBe(true);
+    const starter = starterIndex(planOf(world, 0));
+    expect(windowState(world, 0, starter)).toBe('lit');
+    expect(events.some((e) => e.type === 'missed' && e.ref.floor === 0)).toBe(false);
+  });
+});
+
+describe('endless run', () => {
+  const endless = { ...game.presets.normal, maxHearts: 1_000_000 };
+
+  it('no game over at 60 s, 120 s or 300 s while hearts remain', () => {
+    const world = startedWorld(9, endless);
+    for (const seconds of [60, 120, 300]) {
+      runFor(world, seconds * 1000 - world.timeMs);
+      expect(world.timeMs).toBeGreaterThanOrEqual(seconds * 1000 - STEP);
+      expect(world.phase).toBe('playing');
+      expect(world.over).toBeNull();
+    }
+    // Late in a run the speed is at the cap and the lit chance at its max.
+    expect(currentSpeed(world)).toBe(TUNING.maxClimbSpeedCap);
+    expect(litChanceForFloor(floorsReached(world), endless)).toBe(endless.litChanceMax);
+    expect(floorsReached(world)).toBeLessThanOrEqual(maxPlausibleFloors(world.timeMs, endless));
+  });
+
+  it('announces a speed-up every 10 s while the speed still grows', () => {
+    const world = startedWorld(9, { ...preset, maxHearts: 1000 });
+    const levels = runFor(world, 31_000)
+      .filter((e) => e.type === 'speedUp')
+      .map((e) => (e.type === 'speedUp' ? e.level : 0));
+    expect(levels).toEqual([1, 2, 3]);
   });
 });
 

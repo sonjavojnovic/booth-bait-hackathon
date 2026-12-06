@@ -1,15 +1,16 @@
 // Balance tests: simulated players on the real presets from config/game.json.
 // If you retune config/game.json or TUNING in logic.ts and these fail, check the numbers
 // still make sense: a first-timer lasts roughly 40-70 s with one revival, skilled players
-// climb clearly higher, and a lit window stays on screen long enough to tap.
+// climb clearly higher, a lit window stays on screen long enough to tap, and even a perfect
+// player loses within about 3 minutes (there is no time limit, the booth queue must move).
 
 import { maxPlausibleFloors } from '@allnighter/shared';
 import { describe, expect, it } from 'vitest';
 import game from '../../../../config/game.json';
 import { HUD_HEIGHT, FLOOR_HEIGHT, WINDOW_TOP_OFFSET } from '../layout';
 import { GAME_HEIGHT } from '../../canvas';
-import { maxClimbSpeed } from '../logic';
-import { average, NOVICE, playWithBot, SKILLED, type BotResult } from './bot';
+import { climbSpeed } from '../logic';
+import { average, NOVICE, PERFECT, playWithBot, SKILLED, type BotResult } from './bot';
 
 const RUNS = 30;
 type PresetName = keyof typeof game.presets;
@@ -49,10 +50,28 @@ describe('fairness', () => {
     const travelPx = GAME_HEIGHT - (HUD_HEIGHT - WINDOW_TOP_OFFSET);
     for (const name of NAMES) {
       const preset = game.presets[name];
-      const topSpeed = maxClimbSpeed(preset, preset.maxRunMs);
+      const topSpeed = climbSpeed(preset, preset.maxRunMs, 1);
       expect(travelPx / FLOOR_HEIGHT / topSpeed).toBeGreaterThan(1.5);
     }
   });
+});
+
+describe('endless', () => {
+  it(
+    'even a perfect player runs out of hearts within about 3 minutes',
+    { timeout: 120_000 },
+    () => {
+      for (const name of NAMES) {
+        const runs = Array.from({ length: 10 }, (_, i) =>
+          playWithBot(1000 + i * 7919, game.presets[name], PERFECT, true),
+        );
+        for (const r of runs) {
+          expect(r.world.over).toBe('hearts');
+          expect(r.durationMs).toBeLessThan(180_000);
+        }
+      }
+    },
+  );
 });
 
 describe('plausibility', () => {

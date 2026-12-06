@@ -51,6 +51,15 @@ export const SKILLED: BotSkill = {
   misTapChance: 0.005,
 };
 
+/** Never overlooks, never slips, reacts fast: it only loses when there is too much to tap. */
+export const PERFECT: BotSkill = {
+  reactionMs: 250,
+  reactionSpreadMs: 50,
+  tapCostMs: 200,
+  overlookChance: 0,
+  misTapChance: 0,
+};
+
 export interface BotResult extends RunSummary {
   world: World;
 }
