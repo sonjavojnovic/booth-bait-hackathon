@@ -94,7 +94,9 @@ All `/api/admin/*` requests send the PIN in the `x-admin-pin` header. The PIN co
 - The server checks plausibility: `floors <= maxPlausibleFloors(serverElapsedMs + slack, preset)`,
   `durationMs <= serverElapsedMs + slack`, and
   `heartsLostIsPlausible(misTaps + missedWindows, maxHearts, heartsGranted)`, where
-  `heartsGranted` is 1 only if the server's own revival record says correct. Reject with 422.
+  `heartsGranted` is 1 only if the server's own revival record says correct. Exception: a run that
+  reached the time limit (`durationMs >= maxRunMs - 1 s`) may have hearts left; it only must not lose
+  more than `maxHearts + heartsGranted`. Reject with 422.
 - Score = floors x pointsPerFloor + whole seconds of active play x pointsPerSecondSurvived
   \+ revivalBonus if the revival answer was correct (never below 0). The tier is the highest one
   where both `minScore` and `minCorrect` (0 or 1: correct revival needed) are met.
@@ -128,7 +130,8 @@ Files: `server/src/routes/run.ts`, `server/src/routes/board.ts`, `server/src/ws.
 - `POST /api/run/:id/finish` is the end of the run. It checks the summary against the server clock
   (`maxPlausibleFloors(elapsed + 3 s) + 2 floors`, `durationMs <= elapsed + 3 s`) and the hearts
   rule (`maxHearts <= misTaps + missedWindows <= maxHearts + heartsGranted`, heartsGranted from
-  the DB revival record), or answers 422 `implausible`. Then it stores the summary and calls
+  the DB revival record; a run with `durationMs >= maxRunMs - 1 s` ended on the time limit and only
+  needs the upper bound), or answers 422 `implausible`. Then it stores the summary and calls
   `finalizeRun` in one transaction and returns score, tier, rank and isLeader. The run shows on the
   board right away. A finished run is never changed again; repeating the call returns the stored
   result (with the current rank).

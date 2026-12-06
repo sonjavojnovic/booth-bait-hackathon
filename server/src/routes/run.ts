@@ -257,6 +257,33 @@ export const PLAUSIBILITY_SLACK_MS = 3000;
 /** Extra floors allowed on top of maxPlausibleFloors (rounding, frame timing). */
 export const PLAUSIBILITY_SLACK_FLOORS = 2;
 
+/** A run whose play time is within this of maxRunMs ended on the time limit. */
+export const TIME_LIMIT_SLACK_MS = 1000;
+
+/** True when the run ended because the time limit was reached, not because hearts ran out. */
+export function reachedTimeLimit(durationMs: number, preset: DifficultyPreset): boolean {
+  return durationMs >= preset.maxRunMs - TIME_LIMIT_SLACK_MS;
+}
+
+/**
+ * Hearts rule. A run normally ends at 0 hearts, so it lost between maxHearts and
+ * maxHearts + heartsGranted. A run that reached the time limit may have hearts left,
+ * so only the upper bound applies to it.
+ */
+export function heartsReason(
+  heartsLost: number,
+  durationMs: number,
+  preset: DifficultyPreset,
+  heartsGranted: number,
+): string | null {
+  const most = preset.maxHearts + heartsGranted;
+  if (reachedTimeLimit(durationMs, preset)) {
+    return heartsLost <= most ? null : `hearts lost ${heartsLost}, at most ${most}`;
+  }
+  if (heartsLostIsPlausible(heartsLost, preset.maxHearts, heartsGranted)) return null;
+  return `hearts lost ${heartsLost}, expected ${preset.maxHearts}..${most} (time limit not reached)`;
+}
+
 /** Hearts a correct revival gave, from the server's own record (never from the client). */
 export function heartsGrantedFor(run: RunRow, preset: DifficultyPreset): number {
   return Math.min(preset.maxRevivals, run.revival_correct === 1 ? 1 : 0);
@@ -281,11 +308,7 @@ export function implausibleReason(
     return 'durationMs is longer than maxRunMs';
   }
   const heartsLost = input.misTaps + input.missedWindows;
-  if (!heartsLostIsPlausible(heartsLost, preset.maxHearts, heartsGranted)) {
-    const most = preset.maxHearts + heartsGranted;
-    return `hearts lost ${heartsLost}, expected ${preset.maxHearts}..${most}`;
-  }
-  return null;
+  return heartsReason(heartsLost, input.durationMs, preset, heartsGranted);
 }
 
 // ---- Responses ----

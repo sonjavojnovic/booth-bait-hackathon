@@ -258,6 +258,26 @@ describe('POST /api/run/:id/finish', () => {
     expect((await finish(other.runId, five)).statusCode).toBe(422);
   });
 
+  it('accepts a run that reached maxRunMs with hearts left', async () => {
+    const { runId } = (await start('client-1')).json<StartRunResponse>();
+    clock += 61_000;
+    const maxRunMs = appState.config.game.presets.normal.maxRunMs;
+    const body = { floors: 50, misTaps: 0, missedWindows: 1, durationMs: maxRunMs - 1000 };
+    const response = await finish(runId, body);
+    expect(response.statusCode).toBe(200);
+    expect(getRun(runId, db)).toMatchObject({ heartsLost: 1, survivalMs: maxRunMs - 1000 });
+  });
+
+  it('rejects a run with hearts left that did not reach maxRunMs', async () => {
+    const { runId } = (await start('client-1')).json<StartRunResponse>();
+    clock += 61_000;
+    const maxRunMs = appState.config.game.presets.normal.maxRunMs;
+    const body = { floors: 50, misTaps: 0, missedWindows: 1, durationMs: maxRunMs - 1001 };
+    const response = await finish(runId, body);
+    expect(response.statusCode).toBe(422);
+    expect(getRun(runId, db)?.finishedAt).toBeNull();
+  });
+
   it('returns 404 for an unknown run and 400 for a bad body', async () => {
     expect((await finish('nope', { floors: 1, durationMs: 1 })).statusCode).toBe(404);
     const { runId } = (await start('client-1')).json<StartRunResponse>();
@@ -290,6 +310,22 @@ describe('implausibleReason', () => {
     expect(lost(4, 0)).toMatch(/hearts/);
     expect(lost(4, 1)).toBeNull();
     expect(lost(5, 1)).toMatch(/hearts/);
+  });
+
+  it('a run at the time limit may have hearts left, but not lose too many', () => {
+    const maxRunMs = preset().maxRunMs;
+    const atLimit = (misTaps: number, durationMs: number, granted = 0) =>
+      implausibleReason(
+        { ...input, floors: 1, misTaps, durationMs },
+        maxRunMs + 1000,
+        preset(),
+        granted,
+      );
+    expect(atLimit(0, maxRunMs)).toBeNull();
+    expect(atLimit(2, maxRunMs - 1000)).toBeNull();
+    expect(atLimit(2, maxRunMs - 1001)).toMatch(/time limit not reached/);
+    expect(atLimit(4, maxRunMs)).toMatch(/at most 3/);
+    expect(atLimit(4, maxRunMs, 1)).toBeNull();
   });
 });
 
