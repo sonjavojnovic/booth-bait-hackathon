@@ -16,6 +16,34 @@ Template:
 
 <!-- Add requests below this line. -->
 
+## Contract v3 applied (email, one run per email), authorized change, 2026-12-06
+
+- Session: S3 contract v3, branch `s3-contract-v3`, approved by the team.
+- File(s): shared/src/protocol.ts, shared/src/types.ts (header only); S3 files server/src/db.ts,
+  server/src/email.ts, server/src/routes/run.ts; compile-only: client/src/game/runApi.ts,
+  client/src/game/introScreen.ts.
+- What:
+  - `StartRunRequest.email: string` (required). `ApiError.code` gains `'email_already_played'`
+    (409 from `POST /api/run/start`).
+  - `AdminRunRow.email?: string | null`. TODO(S5): optional for now only so `admin.ts` compiles;
+    the admin session fills it from `RunRow.email` and then makes it required.
+  - `ROUTES.adminDeleteEmails` (`/api/admin/delete-emails`) and `ROUTES.adminAllowReplay`
+    (`/api/admin/allow-replay`), with `DeleteEmailsRequest { confirm: 'DELETE' }`,
+    `DeleteEmailsResponse { cleared }`, `AllowReplayRequest { runId }`,
+    `AllowReplayResponse { runId, released }`. S5 implements them with `deleteAllEmails()` and
+    `allowReplay()` from server/src/db.ts.
+  - Email is NOT in `Run`, `BoardEntry`, `BoardSnapshot` or anything the board/game read.
+  - DB migration 4: `runs.email` + unique index `(event_id, email) WHERE email IS NOT NULL`.
+- Why: one run per person per event; staff need a way to delete the personal data.
+- Follow-ups: S2 adds the email field to the intro form (`introScreen.ts` passes '' for now, so the
+  server answers 400 "Please enter a valid email" until then). S5 shows the email in /admin and
+  the CSV and adds the two routes.
+- Deviation: the spec asked to change `createRunOnce` to return `{ kind }`. To keep the tests of
+  admin and quiz (which call `createRunOnce` and use the row) compiling, the new behavior is
+  `startRunOnce()` returning `{ kind: 'run', row } | { kind: 'emailTaken' }`, and `createRunOnce()`
+  is a thin wrapper around it that returns the row and throws `RunStateError('conflict')` if the
+  email is taken.
+
 ## Contract v2 applied (hearts + revival), authorized change - 2026-12-06
 
 - Session: S3 follow-up, branch `s3-contract-v2`, approved by the team.

@@ -17,16 +17,17 @@ import {
 import { activePreset, appState } from '../appState';
 import { clientIp } from '../clientIp';
 import {
-  createRunOnce,
   finalizeRun,
   finishRunOnce,
   getCurrentEvent,
   getDb,
   getRank,
   getRunRow,
+  startRunOnce,
   type Db,
   type RunRow,
 } from '../db';
+import { parseEmail } from '../email';
 import { paths } from '../paths';
 
 export interface RunRoutesOptions {
@@ -198,7 +199,18 @@ function parseClientRunId(value: unknown): string | null {
   return typeof value === 'string' && value.length >= 1 && value.length <= 64 ? value : null;
 }
 
-export function parseStartBody(body: unknown): Parsed<{ clientRunId: string; nickname: string }> {
+export interface StartInput {
+  clientRunId: string;
+  nickname: string;
+  /** Normalized (trimmed, lower case). Personal data: never log it. */
+  email: string;
+}
+
+export const INVALID_EMAIL_MESSAGE = 'Please enter a valid email';
+export const EMAIL_ALREADY_PLAYED_MESSAGE =
+  'This email already played tonight. One run per person, thanks for playing! Come say hi at the booth.';
+
+export function parseStartBody(body: unknown): Parsed<StartInput> {
   if (!isObject(body)) return { ok: false, error: 'Body must be a JSON object' };
   const clientRunId = parseClientRunId(body.clientRunId);
   if (!clientRunId) return { ok: false, error: 'clientRunId must be a string of 1-64 characters' };
@@ -207,7 +219,9 @@ export function parseStartBody(body: unknown): Parsed<{ clientRunId: string; nic
     return { ok: false, error: 'Nickname: 3-12 letters, digits, _ or -' };
   }
   if (isRudeNickname(nickname)) return { ok: false, error: 'Please pick another nickname' };
-  return { ok: true, value: { clientRunId, nickname } };
+  const email = parseEmail(body.email);
+  if (!email) return { ok: false, error: INVALID_EMAIL_MESSAGE };
+  return { ok: true, value: { clientRunId, nickname, email } };
 }
 
 export interface FinishInput {
@@ -344,7 +358,7 @@ const runRoutes: FastifyPluginAsync<RunRoutesOptions> = async (app, options) => 
     const startedAt = now();
     const event = getCurrentEvent(db(), appState.config.event.eventName, startedAt);
     const { name } = activePreset();
-    const row = createRunOnce(
+    const created = startRunOnce(
       {
         id: randomUUID(),
         clientRunId: parsed.value.clientRunId,
@@ -353,9 +367,15 @@ const runRoutes: FastifyPluginAsync<RunRoutesOptions> = async (app, options) => 
         seed: randomSeed(),
         startedAt,
         preset: name,
+        email: parsed.value.email,
       },
       db(),
     );
+    // Never log the email: the 409 body and log line carry no personal data.
+    if (created.kind === 'emailTaken') {
+      return sendError(reply, 409, 'email_already_played', EMAIL_ALREADY_PLAYED_MESSAGE);
+    }
+    const row = created.row;
     // A repeated start returns the stored run, including its original preset and seed.
     const response: StartRunResponse = {
       runId: row.id,
