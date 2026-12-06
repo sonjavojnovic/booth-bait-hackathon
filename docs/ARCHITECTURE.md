@@ -1,18 +1,23 @@
 # ALL-NIGHTER architecture
 
-A 60-second mobile web game for a JetBrains booth. Players scan a QR code, tap lit dorm
-windows, answer a 3-question quiz and get a merch tier. `/board` runs on a big screen,
-staff use `/admin`.
+A 60-second mobile web game for a JetBrains booth. Players scan a QR code and tap lit dorm
+windows to give students an Air boost. They have hearts (`maxHearts`, 3): tapping a window that
+is not lit costs one, and a lit window that scrolls out of the frame untapped costs one (windows
+have no timers). At 0 hearts exactly one revival question pops up: correct = +1 heart and play
+continues, wrong = game over. Then a results screen with score, rank and merch tier.
+`/board` runs on a big screen, staff use `/admin`.
 
-## Flow
+## Flow (contract v2)
 
 ```
-phone: intro -> game -> quiz -> results
-         |        |       |
-         |  POST /api/run/start      (nickname -> runId, seed, preset)
-         |  POST /api/run/:id/finish (floors, burnouts, survivalMs -> server score)
-         |        GET  /api/run/:id/quiz    (questions WITHOUT answers)
-         |        POST /api/run/:id/answers (-> correct, final score, tier)
+phone: intro -> game (-> revival overlay) -> results
+         |       |          |                  |
+         |  POST /api/run/start             (nickname -> runId, seed, preset)
+         |       GET  /api/run/:id/revival  (prefetched at run start; question WITHOUT answer)
+         |                  POST /api/run/:id/revival/answer (-> correct, correctIndex, heartsGranted)
+         |                                     POST /api/run/:id/finish
+         |                                     (floors, boosts, misTaps, missedWindows, durationMs
+         |                                      -> score, tier, rank, isLeader)
 board:  GET /api/board once, then WS /ws/board for live updates
 admin:  /api/admin/* with header x-admin-pin
 ```
@@ -20,10 +25,11 @@ admin:  /api/admin/* with header x-admin-pin
 ## Layout
 
 ```
-shared/src/        THE CONTRACT (frozen after S1)
-  types.ts         Run, Question, QuestionWithAnswer, Tier, DifficultyPreset, EventConfig, BoardSnapshot...
+shared/src/        THE CONTRACT (frozen; contract v2 applied 2026-12-06)
+  types.ts         Run, Question, QuestionWithAnswer, Tier, DifficultyPreset, RevivalOutcome, BoardSnapshot...
   protocol.ts      ROUTES, request/response types, WS messages, admin types
-  scoring.ts       computeScore, computeTier, maxPlausibleFloors (pure, tested)
+  scoring.ts       computeScore, computeTier, maxPlausibleFloors, heartsLostIsPlausible,
+                   litChanceForFloor (pure, tested)
   random.ts        createRng(seed): seeded random numbers shared by client and server
   config.ts        zod schemas + loadConfig() for config/*.json (NODE ONLY)
   index.ts         browser-safe barrel: import from '@allnighter/shared'
@@ -42,7 +48,7 @@ client/
   src/canvas.ts    180x320 pixel canvas, integer scaling, smoothing off
   src/placeholder.ts  temporary tap-to-continue screens
   src/game/        'intro' and 'game' screens
-  src/quiz/        'quiz' and 'results' screens
+  src/quiz/        revival overlay (revival.ts) and 'results' screen
   src/board/       scoreboard page
   src/admin/       admin page
   src/net/api.ts   typed fetch wrapper (+ retry queue, TODO)
@@ -63,21 +69,21 @@ Import rules:
 Every POST body has `clientRunId` and is **idempotent**: the same request twice gives the same
 result. Errors return `ApiError { error, code }`. Types live in `shared/src/protocol.ts`.
 
-| Method | Path                     | Request                                             | Response                                        | Owner |
-| ------ | ------------------------ | --------------------------------------------------- | ----------------------------------------------- | ----- |
-| GET    | `/api/health`            | -                                                   | `{ ok: true }`                                  | S1    |
-| POST   | `/api/run/start`         | `StartRunRequest { clientRunId, nickname }`         | `StartRunResponse`                              | S3    |
-| POST   | `/api/run/:id/finish`    | `FinishRunRequest { floors, burnouts, survivalMs }` | `FinishRunResponse` (422 `implausible`)         | S3    |
-| GET    | `/api/run/:id/quiz`      | -                                                   | `QuizResponse` (no answers)                     | S4    |
-| POST   | `/api/run/:id/answers`   | `SubmitAnswersRequest { answers[] }`                | `SubmitAnswersResponse`                         | S4    |
-| GET    | `/api/board`             | -                                                   | `BoardSnapshot` (has `joinUrl`)                 | S3    |
-| WS     | `/ws/board`              | -                                                   | `BoardServerMessage` (`snapshot` / `runUpdate`) | S3    |
-| GET    | `/api/admin/stats`       | -                                                   | `AdminStatsResponse`                            | S5    |
-| GET    | `/api/admin/settings`    | -                                                   | `AdminSettings`                                 | S5    |
-| POST   | `/api/admin/settings`    | `UpdateSettingsRequest`                             | `AdminSettings`                                 | S5    |
-| POST   | `/api/admin/reset`       | `ResetRequest`                                      | `ResetResponse`                                 | S5    |
-| POST   | `/api/admin/claim-prize` | `ClaimPrizeRequest { runId }`                       | `ClaimPrizeResponse`                            | S5    |
-| POST   | `/api/admin/hide-run`    | `HideRunRequest { runId, hidden }`                  | `HideRunResponse`                               | S5    |
+| Method | Path                          | Request                                                                   | Response                                                                                                    | Owner |
+| ------ | ----------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----- |
+| GET    | `/api/health`                 | -                                                                         | `{ ok: true }`                                                                                              | S1    |
+| POST   | `/api/run/start`              | `StartRunRequest { clientRunId, nickname }`                               | `StartRunResponse`                                                                                          | S3    |
+| POST   | `/api/run/:id/finish`         | `FinishRunRequest { floors, boosts, misTaps, missedWindows, durationMs }` | `FinishRunResponse { score, tier, rank, isLeader, revivalCorrect, floors, survivalMs }` (422 `implausible`) | S3    |
+| GET    | `/api/run/:id/revival`        | -                                                                         | `RevivalQuestionResponse { question }` (no answer)                                                          | S4    |
+| POST   | `/api/run/:id/revival/answer` | `RevivalAnswerRequest { clientRunId, answerIndex }`                       | `RevivalAnswerResponse { correct, correctIndex, explain?, heartsGranted }`                                  | S4    |
+| GET    | `/api/board`                  | -                                                                         | `BoardSnapshot` (has `joinUrl`)                                                                             | S3    |
+| WS     | `/ws/board`                   | -                                                                         | `BoardServerMessage` (`snapshot` / `runUpdate`)                                                             | S3    |
+| GET    | `/api/admin/stats`            | -                                                                         | `AdminStatsResponse`                                                                                        | S5    |
+| GET    | `/api/admin/settings`         | -                                                                         | `AdminSettings`                                                                                             | S5    |
+| POST   | `/api/admin/settings`         | `UpdateSettingsRequest`                                                   | `AdminSettings`                                                                                             | S5    |
+| POST   | `/api/admin/reset`            | `ResetRequest`                                                            | `ResetResponse`                                                                                             | S5    |
+| POST   | `/api/admin/claim-prize`      | `ClaimPrizeRequest { runId }`                                             | `ClaimPrizeResponse`                                                                                        | S5    |
+| POST   | `/api/admin/hide-run`         | `HideRunRequest { runId, hidden }`                                        | `HideRunResponse`                                                                                           | S5    |
 
 All `/api/admin/*` requests send the PIN in the `x-admin-pin` header. The PIN comes from env
 `ADMIN_PIN` or `config/event.json`. Never log it.
@@ -85,12 +91,15 @@ All `/api/admin/*` requests send the PIN in the `x-admin-pin` header. The PIN co
 ## Rules
 
 - **The server computes the score** with `shared/src/scoring.ts`. The client may only preview it.
-- The server checks plausibility: `floors <= maxPlausibleFloors(serverElapsedMs + slack, preset)`
-  and `survivalMs <= serverElapsedMs + slack`. Reject with 422 `implausible`.
-- Score = floors x pointsPerFloor + whole seconds x pointsPerSecondSurvived
-  - correct x pointsPerCorrectAnswer - burnouts x burnoutPenalty (never below 0).
-    The tier is the highest one where both `minScore` and `minCorrect` are met.
-- The quiz never sends `correctIndex` before the answers are posted.
+- The server checks plausibility: `floors <= maxPlausibleFloors(serverElapsedMs + slack, preset)`,
+  `durationMs <= serverElapsedMs + slack`, and
+  `heartsLostIsPlausible(misTaps + missedWindows, maxHearts, heartsGranted)`, where
+  `heartsGranted` is 1 only if the server's own revival record says correct. Reject with 422.
+- Score = floors x pointsPerFloor + whole seconds of active play x pointsPerSecondSurvived
+  \+ revivalBonus if the revival answer was correct (never below 0). The tier is the highest one
+  where both `minScore` and `minCorrect` (0 or 1: correct revival needed) are met.
+- The revival question never sends `correctIndex` or `explain` before the answer is posted.
+  One answer per run; at most `maxRevivals` (1) extra heart.
 - Weak mobile data is normal: retry queue in `client/src/net/api.ts`, show "Saving...", never hang.
 - Client IP: `clientIp(request)` (uses `CF-Connecting-IP`, the tunnel header).
 - The only user data is a nickname.
@@ -101,9 +110,12 @@ All `/api/admin/*` requests send the PIN in the `x-admin-pin` header. The PIN co
 append new ones, never edit old ones. Times are ms since epoch, booleans are 0/1.
 
 - `events(id, name, started_at, archived_at)`: the current event has `archived_at IS NULL`.
-- `runs(id TEXT PK, client_run_id UNIQUE, event_id, nickname, seed, started_at, finished_at, floors, burnouts, survival_ms, correct, score, tier, prize_claimed, hidden, preset)`
-  (`preset` added by S3 in migration 2: the preset the run started with, used for its score.
-  Indexes: `(event_id, score DESC)` and `(event_id, finished_at DESC)`.)
+- `runs(id TEXT PK, client_run_id UNIQUE, event_id, nickname, seed, started_at, finished_at, floors, burnouts, survival_ms, correct, score, tier, prize_claimed, hidden, preset, boosts, mis_taps, missed_windows, hearts_lost, revival_question_id, revival_answer, revival_correct, revival_answered_at)`
+  - Migration 2: `preset`, the preset the run started with, used for its score.
+  - Migration 3 (contract v2, additive): the hearts and revival columns. `burnouts` stays but is no
+    longer written. `correct` is a copy of `revival_correct` (NULL -> 0) made by `finalizeRun`.
+  - `survival_ms` holds the active play time (`durationMs`).
+  - Indexes: `(event_id, score DESC)` and `(event_id, finished_at DESC)`.
 - `settings(key PK, value)`: runtime settings changed in admin (for example the join link).
 
 ## Server (S3: runs, board, live updates)
@@ -113,10 +125,13 @@ Files: `server/src/routes/run.ts`, `server/src/routes/board.ts`, `server/src/ws.
 - `POST /api/run/start` validates the nickname (3-12 of `A-Z a-z 0-9 _ -`, small blocklist), creates
   the run in the current event with a random seed, the active preset and the server time.
   The same `clientRunId` returns the same run (also after a restart).
-- `POST /api/run/:id/finish` checks the result against the server clock
-  (`maxPlausibleFloors(elapsed + 3 s) + 2 floors`, `survivalMs <= elapsed + 3 s`,
-  `burnouts <= maxBurnouts`), stores it with the pre-quiz score, or answers 422 `implausible`.
-  A finished run is never changed again; repeating the call returns the stored result.
+- `POST /api/run/:id/finish` is the end of the run. It checks the summary against the server clock
+  (`maxPlausibleFloors(elapsed + 3 s) + 2 floors`, `durationMs <= elapsed + 3 s`) and the hearts
+  rule (`maxHearts <= misTaps + missedWindows <= maxHearts + heartsGranted`, heartsGranted from
+  the DB revival record), or answers 422 `implausible`. Then it stores the summary and calls
+  `finalizeRun` in one transaction and returns score, tier, rank and isLeader. The run shows on the
+  board right away. A finished run is never changed again; repeating the call returns the stored
+  result (with the current rank).
 - `GET /api/board` and every WS message return a `BoardSnapshot` for the current event: top 10
   (finished, not hidden; `top[0]` is tonight's leader), 5 most recent, `totalRuns`, `joinUrl`
   (from `appState.publicUrl`) and the extra `totalPlayers` (distinct nicknames, see
@@ -130,21 +145,28 @@ Files: `server/src/routes/run.ts`, `server/src/routes/board.ts`, `server/src/ws.
 
 Functions for other sessions (all in `server/src/db.ts`):
 
-| Function                      | Who calls it | What it does                                                               |
-| ----------------------------- | ------------ | -------------------------------------------------------------------------- |
-| `finalizeRun(runId, correct)` | S4 quiz      | final score + tier with `shared/scoring.ts` in a transaction, then refresh |
-| `getRun(runId)`               | S4, S5       | the `Run` or `undefined`                                                   |
-| `notifyBoard()`               | S5 admin     | refresh every board: after hide-run, reset, or a new join link / name      |
+| Function                                           | Who calls it | What it does                                                                     |
+| -------------------------------------------------- | ------------ | -------------------------------------------------------------------------------- |
+| `setRevivalQuestion(runId, questionId)`            | S4 revival   | picks the run's question once (only if empty); returns the stored id             |
+| `getRevival(runId)`                                | S4 revival   | `{ questionId, answer, correct, answeredAt }` or `null` (no question picked yet) |
+| `recordRevivalAnswer(runId, answerIndex, correct)` | S4 revival   | stores the graded answer once and returns the stored record                      |
+| `finalizeRun(runId)`                               | finish route | revival_correct -> correct, score + tier with `shared/scoring.ts`, then refresh  |
+| `getRun(runId)`                                    | S4, S5       | the `Run` or `undefined`                                                         |
+| `notifyBoard()`                                    | S5 admin     | refresh every board: after hide-run, reset, or a new join link / name            |
 
-`finalizeRun` is idempotent (a second call returns the stored result) and throws `RunStateError`
-with `code` `'not_found'` (unknown run) or `'conflict'` (run not finished yet). It already calls
-`notifyBoard()`. `notifyBoard` is also re-exported from `server/src/ws.ts`.
+Errors are `RunStateError` with a `code`: `'not_found'` (unknown run), `'conflict'`
+(`finalizeRun` on an unfinished run; `recordRevivalAnswer` before a question was picked) or
+`'finished'` (`recordRevivalAnswer` after the run ended). A repeated `recordRevivalAnswer` returns
+the first record unchanged, so the quiz route can answer a retried POST with the same result.
+`finalizeRun` is idempotent and calls `notifyBoard()`, which is also re-exported from
+`server/src/ws.ts`.
 
 ### Try it with curl
 
 Start `npm run dev`, open http://localhost:5173/board, then paste this into a second Git Bash
 terminal (only the lines, not the ``` fences). Every paste uses a new `clientRunId`, so it always
-creates a new run.
+creates a new run. If another session's dev server holds port 8080, start yours with
+`PORT=8081 npm run dev` (PowerShell: `$env:PORT = 8081; npm run dev`) and use Vite's port below.
 
 ```sh
 B=http://localhost:5173
@@ -158,18 +180,31 @@ curl -s -X POST $B/api/run/start -H "$J" -d "$START"; echo
 ID=$(curl -s -X POST $B/api/run/start -H "$J" -d "$START" | runid)
 echo "runId: $ID"
 
-# 2. wait, then finish it: the board shows the new row
+# 2. wait, then finish it after losing 3 hearts (no revival): score, tier, rank; the board updates
 sleep 4
-FINISH="{\"clientRunId\":\"$NICK\",\"floors\":3,\"burnouts\":0,\"survivalMs\":3000}"
+FINISH="{\"clientRunId\":\"$NICK\",\"floors\":3,\"boosts\":5,\"misTaps\":1,\"missedWindows\":2,\"durationMs\":3000}"
 curl -s -X POST $B/api/run/$ID/finish -H "$J" -d "$FINISH"; echo
 
-# 3. a new run with an impossible result: rejected with 422
+# 3. impossible results are rejected with 422: too many floors, or only 2 hearts lost
 BAD=$(curl -s -X POST $B/api/run/start -H "$J" -d "{\"clientRunId\":\"x$NICK\",\"nickname\":\"Cheater\"}" | runid)
-CHEAT="{\"clientRunId\":\"x$NICK\",\"floors\":999,\"burnouts\":0,\"survivalMs\":3000}"
+CHEAT="{\"clientRunId\":\"x$NICK\",\"floors\":999,\"boosts\":0,\"misTaps\":3,\"missedWindows\":0,\"durationMs\":3000}"
 curl -s -w ' %{http_code}\n' -X POST $B/api/run/$BAD/finish -H "$J" -d "$CHEAT"
+HEARTS="{\"clientRunId\":\"x$NICK\",\"floors\":1,\"boosts\":0,\"misTaps\":1,\"missedWindows\":1,\"durationMs\":3000}"
+curl -s -w ' %{http_code}\n' -X POST $B/api/run/$BAD/finish -H "$J" -d "$HEARTS"
 
 # 4. the board data
 curl -s $B/api/board; echo
+```
+
+Revival (the routes are S4's `server/src/routes/quiz.ts`; they answer 404 until S4 merges):
+
+```sh
+R=$(curl -s -X POST $B/api/run/start -H "$J" -d "{\"clientRunId\":\"r$NICK\",\"nickname\":\"Phoenix\"}" | runid)
+curl -s $B/api/run/$R/revival; echo                       # { question } without the answer
+curl -s -X POST $B/api/run/$R/revival/answer -H "$J" -d "{\"clientRunId\":\"r$NICK\",\"answerIndex\":0}"; echo
+sleep 4                                                    # if correct: 4 hearts lost is allowed
+curl -s -X POST $B/api/run/$R/finish -H "$J" \
+  -d "{\"clientRunId\":\"r$NICK\",\"floors\":3,\"boosts\":5,\"misTaps\":2,\"missedWindows\":2,\"durationMs\":3000}"; echo
 ```
 
 Floors must fit the time waited: about 1 floor per second on `normal` (plus 3 s and 2 floors of
@@ -185,15 +220,16 @@ slack). In PowerShell use `curl.exe` and put the JSON in a file (`-d "@body.json
 
 ## Folder ownership
 
-| Session                  | Branch      | May edit                                                                                                              |
-| ------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------- |
-| S1 scaffold              | `main`      | everything (runs first)                                                                                               |
-| S2 game                  | `s2-game`   | `client/src/game/`, numeric values in `config/game.json`                                                              |
-| S3 server + board        | `s3-server` | `server/src/routes/run.ts`, `server/src/routes/board.ts`, `server/src/ws.ts`, `server/src/db.ts`, `client/src/board/` |
-| S4 quiz                  | `s4-quiz`   | `client/src/quiz/`, `server/src/routes/quiz.ts`, `config/quiz.json`                                                   |
-| S5 admin                 | `s5-admin`  | `client/src/admin/`, `server/src/routes/admin.ts`, `config/event.json`                                                |
-| S6 tunnel / launch / PWA | `s6-booth`  | `client/public/`, `client/src/net/`, `scripts/`, root `package.json` scripts, README "Running at the booth"           |
+| Session                  | Branch       | May edit                                                                                                              |
+| ------------------------ | ------------ | --------------------------------------------------------------------------------------------------------------------- |
+| S1 scaffold              | `main`       | everything (runs first)                                                                                               |
+| S2 game                  | `s2-game`    | `client/src/game/`, numeric values in `config/game.json`                                                              |
+| S3 server + board        | `s3-server`  | `server/src/routes/run.ts`, `server/src/routes/board.ts`, `server/src/ws.ts`, `server/src/db.ts`, `client/src/board/` |
+| S4 revival + results     | `s4-revival` | `client/src/quiz/` (revival overlay + results screen), `server/src/routes/quiz.ts`, `config/quiz.json`                |
+| S5 admin                 | `s5-admin`   | `client/src/admin/`, `server/src/routes/admin.ts`, `config/event.json`                                                |
+| S6 tunnel / launch / PWA | `s6-booth`   | `client/public/`, `client/src/net/`, `scripts/`, root `package.json` scripts, README "Running at the booth"           |
 
-**`shared/` is frozen after S1.** If you need a change there, or in another session's folder,
+**`shared/` is frozen.** The one authorized exception was contract v2 (hearts + revival), applied
+by S3 on branch `s3-contract-v2`. If you need a change there, or in another session's folder,
 write it in `docs/CONTRACT_REQUESTS.md` (what, why, which file) and continue with a small local
 workaround marked `TODO`. A human applies the request.

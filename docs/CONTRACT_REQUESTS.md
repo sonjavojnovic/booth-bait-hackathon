@@ -16,6 +16,27 @@ Template:
 
 <!-- Add requests below this line. -->
 
+## Contract v2 applied (hearts + revival), authorized change - 2026-12-06
+
+- Session: S3 follow-up, branch `s3-contract-v2`, approved by the team.
+- File(s): shared/src/types.ts, protocol.ts, scoring.ts, config.ts (+ tests), config/game.json,
+  config/event.json (tier minCorrect only), client/src/main.ts (screen list), client/src/quiz/revival.ts (stub).
+- What:
+  - Hearts replace burnouts. `DifficultyPreset` loses windowLitIntervalMs, burnoutMs and
+    maxBurnouts, and gains litChanceStart/PerFloor/Max, windowsPerFloorMin/Max, maxHearts and
+    maxRevivals. Scoring: `pointsPerCorrectAnswer` -> `revivalBonus`; `burnoutPenalty` removed.
+  - `Run`: burnouts -> boosts, misTaps, missedWindows, heartsLost; correct -> revivalCorrect (0 | 1 | null).
+    New `RevivalOutcome`; optional `explain` on `QuestionWithAnswer` only.
+  - Quiz endpoints and types removed. New `GET /api/run/:id/revival` and
+    `POST /api/run/:id/revival/answer` (S4 implements them).
+  - `FinishRunRequest { floors, boosts, misTaps, missedWindows, durationMs }`, and `FinishRunResponse`
+    with score, tier, rank, isLeader, revivalCorrect, floors and survivalMs.
+  - Admin: `AdminRunRow.correct` -> `revivalCorrect`, `AdminStatsResponse.quizzesAnswered` -> `revivalsAnswered`.
+  - New `heartsLostIsPlausible` and `litChanceForFloor` in scoring.ts.
+- Why: concept change, no end-of-game quiz.
+- Still open from S3 above: totalPlayers in BoardSnapshot, the 'rate_limited' error code and the
+  rateLimit setting (not part of v2). The boosts request below is resolved by v2.
+
 ## Add totalPlayers to BoardSnapshot
 
 - Session: S3
