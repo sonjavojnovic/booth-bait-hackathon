@@ -1,0 +1,392 @@
+/* Story intro (S7). Palette only: #000000 #952C4B #2B0433 #7455F0 #EEEB50 #E9458D #FFFFFF.
+   Pixel look: hard borders, no rounded corners, hard offset shadows. Animations use only
+   transform and opacity (plus the one blur the spec asks for behind the registration panel). */
+
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/assets/fonts/montserrat-latin-400-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/assets/fonts/montserrat-latin-ext-400-normal.woff2') format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/assets/fonts/montserrat-latin-700-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('/assets/fonts/montserrat-latin-800-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('/assets/fonts/montserrat-latin-ext-800-normal.woff2') format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+.story {
+  --kodee-w: min(38vw, 170px);
+  --kodee-h: calc(var(--kodee-w) * 322 / 350);
+  --kodee-left: 4vw;
+  --kodee-bottom: 5dvh;
+  /* The slot above Kodee: dialogue boxes and the Start button. */
+  --above-kodee: calc(var(--kodee-bottom) + var(--kodee-h) + 16px);
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  overflow: hidden;
+  z-index: 5;
+  background: #000000;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 400;
+  color: #ffffff;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: opacity 400ms linear;
+}
+.story.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---- City (day + night, the same composition) ---- */
+
+.story-city {
+  position: absolute;
+  inset: 0;
+  transform: scale(1);
+  transition: filter 300ms linear;
+}
+.story-city.blurred {
+  filter: blur(3px);
+}
+.story-city.zooming {
+  transform: scale(2.6);
+  transition: transform 2200ms ease-in-out;
+}
+.story-city img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 60%;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.story-night {
+  opacity: 0;
+  transition: opacity 2500ms ease-in-out;
+}
+.story-night.on {
+  opacity: 1;
+}
+
+/* ---- Title ---- */
+
+.story-title {
+  position: absolute;
+  top: calc(6dvh + env(safe-area-inset-top));
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  font-weight: 800;
+  font-size: clamp(34px, 11vw, 52px);
+  letter-spacing: 1px;
+  color: #ffffff;
+  text-shadow: 4px 4px 0 #952c4b;
+  transition: opacity 300ms linear;
+}
+
+/* ---- Buttons ---- */
+
+.story-btn {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  min-height: 52px;
+  min-width: 160px;
+  padding: 0 28px;
+  font-family: inherit;
+  font-weight: 800;
+  font-size: 20px;
+  color: #2b0433;
+  background: #eeeb50;
+  border: 4px solid #2b0433;
+  border-radius: 0;
+  box-shadow: 4px 4px 0 #952c4b;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: opacity 200ms linear;
+}
+.story-btn:active {
+  transform: translateX(-50%) translate(2px, 2px);
+  box-shadow: 2px 2px 0 #952c4b;
+}
+.story-btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.story-btn:focus-visible {
+  outline: 3px solid #e9458d;
+  outline-offset: 3px;
+}
+.story-register {
+  bottom: calc(8dvh + env(safe-area-inset-bottom));
+}
+/* Bottom centre would cover Kodee in his corner, so Start takes the slot above him. */
+.story-start {
+  bottom: var(--above-kodee);
+  animation: story-pulse 1s ease-in-out infinite;
+}
+.story-start:active {
+  animation: none;
+}
+
+.story [hidden] {
+  display: none !important;
+}
+
+/* ---- Kodee (arm behind body; never recoloured or distorted) ---- */
+
+.story-kodee {
+  position: absolute;
+  left: var(--kodee-left);
+  bottom: var(--kodee-bottom);
+  width: var(--kodee-w);
+  height: var(--kodee-h);
+  transform: translateX(calc(-100% - var(--kodee-left) - 8px));
+  pointer-events: none;
+}
+.story-kodee.walk-in {
+  transform: translateX(0);
+  transition: transform 1000ms linear;
+}
+.story-kodee.walk-out {
+  transform: translateX(calc(100vw + 8px));
+  transition: transform 1200ms linear;
+}
+.story-kodee-bob {
+  position: absolute;
+  inset: 0;
+}
+.story-kodee.walking .story-kodee-bob {
+  animation: story-bob 360ms step-end infinite;
+}
+.story-kodee img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.story-arm {
+  transform-origin: 22.1% 44.3%;
+}
+.story-kodee.waving .story-arm {
+  animation: story-wave 600ms ease-in-out infinite alternate;
+}
+
+/* ---- Dialogue ---- */
+
+.story-dialogue {
+  position: absolute;
+  left: 50%;
+  bottom: var(--above-kodee);
+  width: min(92vw, 420px);
+  box-sizing: border-box;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 14px 16px 24px;
+  background: #ffffff;
+  color: #2b0433;
+  font-weight: 700;
+  font-size: clamp(16px, 4.5vw, 18px);
+  line-height: 1.4;
+  border: 4px solid #7455f0;
+  box-shadow: 4px 4px 0 #952c4b;
+  opacity: 0;
+  transition: opacity 150ms linear;
+}
+.story-dialogue.shown {
+  opacity: 1;
+  transition-duration: 200ms;
+}
+/* A small blinking "tap" triangle in the corner. */
+.story-dialogue::after {
+  content: '';
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 8px solid #e9458d;
+  animation: story-blink 800ms step-end infinite;
+}
+
+/* ---- Connecting ---- */
+
+.story-status {
+  position: absolute;
+  top: 30dvh;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 10px 16px;
+  white-space: nowrap;
+  font-weight: 700;
+  font-size: 16px;
+  color: #ffffff;
+  background: #2b0433;
+  border: 4px solid #7455f0;
+  box-shadow: 4px 4px 0 #952c4b;
+}
+
+/* ---- The existing sign-up form, restyled as the registration panel ---- */
+
+body.story-intro .an-form {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(88vw, 340px);
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 18px 16px 14px;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  background: rgba(43, 4, 51, 0.92);
+  border: 4px solid #7455f0;
+  box-shadow: 4px 4px 0 #952c4b;
+  z-index: 20;
+  animation: story-fade-in 300ms linear both;
+  transition: opacity 300ms linear;
+}
+body.story-intro .an-form.story-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+body.story-intro .an-form label {
+  font-weight: 700;
+  font-size: 13px;
+  color: #ffffff;
+  text-shadow: none;
+}
+body.story-intro .an-form input {
+  font-family: inherit;
+  font-weight: 400;
+  background: #000000;
+  color: #ffffff;
+  border: 3px solid #7455f0;
+}
+body.story-intro .an-form input[aria-invalid='true'] {
+  border-color: #e9458d;
+}
+body.story-intro .an-form button {
+  min-height: 52px;
+  font-family: inherit;
+  font-weight: 800;
+  font-size: 20px;
+  color: #2b0433;
+  background: #eeeb50;
+  border: 4px solid #2b0433;
+  box-shadow: 4px 4px 0 #952c4b;
+}
+body.story-intro .an-form button:disabled {
+  filter: none;
+  opacity: 0.4;
+  pointer-events: none;
+}
+body.story-intro .an-form .an-msg {
+  text-shadow: none;
+}
+body.story-intro .an-form .an-msg:not(:empty) {
+  background: transparent;
+  padding: 2px 0;
+}
+body.story-intro .an-form .an-msg.error {
+  color: #e9458d;
+}
+body.story-intro .an-form .an-msg.friendly {
+  color: #eeeb50;
+}
+body.story-intro .an-form .an-consent {
+  color: #ffffff;
+  opacity: 0.8;
+  background: transparent;
+  padding: 2px 0 0;
+}
+
+/* ---- Keyframes ---- */
+
+@keyframes story-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes story-bob {
+  0% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(3deg);
+  }
+}
+@keyframes story-wave {
+  from {
+    transform: rotate(-15deg);
+  }
+  to {
+    transform: rotate(15deg);
+  }
+}
+@keyframes story-pulse {
+  0%,
+  100% {
+    transform: translateX(-50%) scale(1);
+  }
+  50% {
+    transform: translateX(-50%) scale(1.06);
+  }
+}
+@keyframes story-blink {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
