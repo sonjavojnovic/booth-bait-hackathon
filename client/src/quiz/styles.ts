@@ -77,6 +77,20 @@ const CSS = `
   padding: 2px 10px; background: #f4f4f8; color: #0b0b1a; border: 2px solid #0b0b1a; }
 .anq-code-center { align-self: center; margin: 0; }
 .anq-closing { margin: 4px 0 0; text-align: center; font-size: 16px; font-weight: bold; line-height: 1.4; }
+.anq-academy {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 6px;
+  padding: 12px; background: #2B0433; border: 3px solid #7455F0; box-shadow: 4px 4px 0 #0b0b1a;
+}
+/* Official logo, shown as-is: fixed height, natural aspect ratio, never stretched. */
+.anq-academy-logo { display: block; height: 30px; width: auto; max-width: 100%; object-fit: contain; }
+.anq-academy-word { font-size: 20px; font-weight: bold; color: #ffffff; }
+.anq-academy-tagline { margin: 0; text-align: center; font-size: 14px; color: #ffffff; }
+.anq-btn.anq-academy-link {
+  display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+  width: 100%; min-height: 48px; text-align: center; text-decoration: none;
+  color: #2B0433; background: #EEEB50;
+}
+.anq-btn.anq-academy-link:focus-visible { outline: 3px solid #ffffff; outline-offset: 2px; }
 `;
 
 export function injectQuizStyles(): void {
