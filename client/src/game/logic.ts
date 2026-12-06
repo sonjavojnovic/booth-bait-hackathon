@@ -13,8 +13,8 @@ import { computeScore, type DifficultyPreset, type FinishRunRequest } from '@all
 /** Gameplay tuning that is not in config/game.json (it does not affect plausibility). */
 export const TUNING = {
   /** Speed factor at zero momentum. Momentum 1 gives factor 1 (the preset speed). */
-  minSpeedFactor: 0.55,
-  momentumStart: 0.25,
+  minSpeedFactor: 0.7,
+  momentumStart: 0.3,
   /** Momentum added per Air boost. */
   momentumPerBoost: 0.06,
   /** Fraction of momentum kept after losing a heart. */

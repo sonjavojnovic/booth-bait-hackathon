@@ -103,6 +103,13 @@ export function playWithBot(
       const delay = skill.reactionMs + (rng() * 2 - 1) * skill.reactionSpreadMs;
       noticeAt.set(key, overlooked ? Infinity : world.timeMs + delay);
     }
+    if (!world.started) {
+      // The building waits for the first tap, so the bot takes all the time it needs.
+      const first = lit.sort((a, b) => b.y - a.y)[0];
+      if (!first) throw new Error('no lit window on the start screen');
+      handle(tapWindow(world, first));
+      continue;
+    }
     if (world.timeMs < freeAtMs) continue;
     // The most urgent noticed window: the lowest on the screen.
     const target = lit

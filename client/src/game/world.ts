@@ -5,6 +5,8 @@
 // a lit window that leaves the frame untapped costs one. Windows have no timers. At 0 hearts
 // the world stops ('down') and the game screen asks the revival question: revive() gives one
 // heart back and play continues, endRun() ends it. timeMs only counts active play.
+// The building waits at the street until the player taps the first lit window: before
+// that nothing moves, no time passes and a tap on a dark window costs nothing.
 
 import type { DifficultyPreset } from '@allnighter/shared';
 import { floorPlan, type FloorPlan } from './building';
@@ -45,6 +47,8 @@ export type WorldEvent =
 export interface World {
   readonly seed: number;
   readonly preset: DifficultyPreset;
+  /** False until the first lit window is tapped. Until then the world does not move. */
+  started: boolean;
   /** Active play time in ms. Does not move while the world is down or over. */
   timeMs: number;
   /** Camera position in floors (fractional). */
@@ -72,6 +76,7 @@ export function createWorld(seed: number, preset: DifficultyPreset): World {
   return {
     seed,
     preset,
+    started: false,
     timeMs: 0,
     climb: 0,
     momentum: TUNING.momentumStart,
@@ -161,7 +166,7 @@ function loseHeart(world: World, events: WorldEvent[]): void {
 
 /** Advances the world by dtMs of active play. Returns what happened, for effects and sounds. */
 export function stepWorld(world: World, dtMs: number): WorldEvent[] {
-  if (world.phase !== 'playing') return [];
+  if (world.phase !== 'playing' || !world.started) return [];
   const dt = Math.max(0, Math.min(dtMs, world.preset.maxRunMs - world.timeMs));
   const events: WorldEvent[] = [];
 
@@ -215,14 +220,16 @@ function pruneOldFloors(world: World): void {
 }
 
 /**
- * A tap on a window. Lit -> Air boost. Dark or already boosted -> one heart lost.
+ * A tap on a window. Lit -> Air boost (the first one starts the climb). Dark or already boosted -> one heart lost.
  * A repeat tap on a window boosted moments ago is ignored (see TUNING.doubleTapGraceMs).
  */
 export function tapWindow(world: World, ref: WindowRef): WorldEvent[] {
   if (world.phase !== 'playing') return [];
   const state = windowState(world, ref.floor, ref.index);
+  if (!world.started && state !== 'lit') return []; // Not started yet: only a lit window counts.
   const mark = markFor(world, ref);
   if (state === 'lit') {
+    world.started = true;
     mark.boostedAtMs = world.timeMs;
     world.boosts += 1;
     world.momentum = momentumAfterBoost(world.momentum);

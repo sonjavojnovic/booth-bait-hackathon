@@ -55,6 +55,8 @@ interface RunState {
   phase: ScreenPhase;
   /** Time spent in the current 'resume' or 'over' phase. */
   phaseMs: number;
+  /** Real time since the screen opened (the world's clock waits for the first tap). */
+  screenMs: number;
 }
 
 function isGameStartData(data: unknown): data is GameStartData {
@@ -68,6 +70,7 @@ export function createGameScreen({ router, view }: ScreenContext): Screen {
 
   function update(dtMs: number): void {
     if (!run) return;
+    run.screenMs += dtMs;
     switch (run.phase) {
       case 'play':
         updateEffects(run.fx, dtMs);
@@ -91,8 +94,8 @@ export function createGameScreen({ router, view }: ScreenContext): Screen {
   function render(): void {
     if (!run) return;
     renderGame(view.ctx, run.world, run.fx, overlayFor(run));
-    if (run.world.timeMs < FADE_IN_MS) {
-      view.ctx.globalAlpha = 1 - run.world.timeMs / FADE_IN_MS;
+    if (run.screenMs < FADE_IN_MS) {
+      view.ctx.globalAlpha = 1 - run.screenMs / FADE_IN_MS;
       view.ctx.fillStyle = PALETTE.black;
       view.ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
       view.ctx.globalAlpha = 1;
@@ -146,6 +149,7 @@ export function createGameScreen({ router, view }: ScreenContext): Screen {
         fx: createEffects(),
         phase: 'play',
         phaseMs: 0,
+        screenMs: 0,
       };
       detach.push(guardCanvas(view.canvas), listenForTaps(view, onTap));
       loop.start();
@@ -222,7 +226,8 @@ function playEffects(run: RunState, event: WorldEvent): void {
 function overlayFor(run: RunState): Overlay {
   const { world } = run;
   const overlay: Overlay = { hint: null, down: false, resume: null, gameOver: null };
-  if (run.phase === 'play' && world.timeMs < HINT_MS) overlay.hint = 'TAP THE LIT WINDOWS!';
+  if (run.phase === 'play' && !world.started) overlay.hint = 'TAP A LIT WINDOW!';
+  else if (run.phase === 'play' && world.timeMs < HINT_MS) overlay.hint = 'TAP THE LIT WINDOWS!';
   if (run.phase === 'revival') overlay.down = true;
   if (run.phase === 'resume') overlay.resume = 1 - run.phaseMs / RESUME_MS;
   if (run.phase === 'over') {

@@ -1,11 +1,11 @@
 {
   "presets": {
     "easy": {
-      "climbSpeedStart": 0.8,
+      "climbSpeedStart": 1.3,
       "climbAcceleration": 0.02,
-      "litChanceStart": 0.12,
+      "litChanceStart": 0.05,
       "litChancePerFloor": 0.001,
-      "litChanceMax": 0.22,
+      "litChanceMax": 0.1,
       "windowsPerFloorMin": 4,
       "windowsPerFloorMax": 6,
       "maxHearts": 3,
@@ -18,11 +18,11 @@
       }
     },
     "normal": {
-      "climbSpeedStart": 1,
+      "climbSpeedStart": 1.6,
       "climbAcceleration": 0.03,
-      "litChanceStart": 0.1,
+      "litChanceStart": 0.04,
       "litChancePerFloor": 0.001,
-      "litChanceMax": 0.2,
+      "litChanceMax": 0.08,
       "windowsPerFloorMin": 4,
       "windowsPerFloorMax": 6,
       "maxHearts": 3,
@@ -35,11 +35,11 @@
       }
     },
     "hard": {
-      "climbSpeedStart": 1.2,
-      "climbAcceleration": 0.045,
-      "litChanceStart": 0.1,
+      "climbSpeedStart": 1.9,
+      "climbAcceleration": 0.04,
+      "litChanceStart": 0.04,
       "litChancePerFloor": 0.001,
-      "litChanceMax": 0.2,
+      "litChanceMax": 0.08,
       "windowsPerFloorMin": 4,
       "windowsPerFloorMax": 6,
       "maxHearts": 3,
