@@ -1,5 +1,6 @@
-// Persistent outbox for idempotent POSTs whose result must reach the server even if the signal
-// drops (today: POST /api/run/:id/finish). Each request is saved in localStorage before it is
+// Persistent outbox for the one POST whose result must reach the server even if the signal
+// drops: POST /api/run/:id/finish. Nothing else is queued (isQueueable): never the start
+// request, which carries the player's email (personal data must not sit in localStorage). Each request is saved in localStorage before it is
 // sent and removed only when the server answered. On the next page load (or when the phone is
 // back online) whatever is left is sent again. Safe because every POST carries a clientRunId
 // and the server answers a repeat with the same result.
@@ -46,6 +47,25 @@ const MAX_ENTRIES = 20;
 const DEFAULT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_OUTBOX_BACKOFF: BackoffOptions = { baseMs: 1000, maxMs: 20_000 };
 
+/** Only the finish request may be stored. */
+const QUEUEABLE_PATH = /^\/api\/run\/[^/?#]+\/finish$/;
+
+/**
+ * True for a finish request without personal data. The start request (nickname + email) and
+ * anything carrying an `email` field are refused, so they never reach localStorage.
+ */
+export function isQueueable(path: string, body: unknown): boolean {
+  if (!QUEUEABLE_PATH.test(path)) return false;
+  return typeof body === 'object' && body !== null && !('email' in body);
+}
+
+/** send() was called with a request the outbox must not store (see isQueueable). */
+export class OutboxRefusedError extends Error {
+  constructor(path: string) {
+    super(`Outbox only queues the finish request, not ${path}`);
+  }
+}
+
 export class OutboxExpiredError extends Error {
   constructor() {
     super('Outbox entry expired');
@@ -71,7 +91,8 @@ function isEntry(value: unknown): value is OutboxEntry {
     typeof e.createdAt === 'number' &&
     typeof body === 'object' &&
     body !== null &&
-    typeof body.clientRunId === 'string'
+    typeof body.clientRunId === 'string' &&
+    isQueueable(e.path, body)
   );
 }
 
@@ -151,6 +172,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
 
   return {
     send<T>(path: string, body: { clientRunId: string }): Promise<T> {
+      if (!isQueueable(path, body)) return Promise.reject(new OutboxRefusedError(path));
       const key = outboxKey(path, body.clientRunId);
       const existing = read().find((e) => e.key === key);
       const entry = existing ?? { key, path, body, createdAt: now() };
@@ -158,9 +180,9 @@ export function createOutbox(deps: OutboxDeps): Outbox {
       return deliver(entry) as Promise<T>;
     },
     flush(): void {
-      const entries = read();
-      const fresh = entries.filter((e) => !isExpired(e));
-      if (fresh.length !== entries.length) write(fresh);
+      // Always rewrite: also clears anything read() refused (old versions, other paths).
+      const fresh = read().filter((e) => !isExpired(e));
+      write(fresh);
       for (const entry of fresh) deliver(entry).catch(() => undefined);
     },
     size: () => read().length,

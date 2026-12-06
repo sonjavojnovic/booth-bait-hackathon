@@ -8,6 +8,9 @@
 // - POST /api/run/:id/finish goes through a persistent outbox (localStorage): it is sent again
 //   after a reload or when the signal returns, until the server answers. Calling finishRun
 //   again for the same run joins the delivery already running instead of sending twice;
+// - the start request is NOT queued either: it carries the player's email, which must never be
+//   stored in localStorage (contract v3). It retries in memory only (postIdempotent), and a 409
+//   (email_already_played) fails at once like every other 4xx, so the screen can show it;
 // - the revival answer is NOT queued: it is only useful live (the revival screen gives up
 //   after ~8 s);
 // - netStatus.ts exposes online/offline + pending count for the screens.

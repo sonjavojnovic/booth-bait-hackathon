@@ -5,14 +5,16 @@
 //   npm run loadtest -- --flaky                       # drop 30% of requests, prove no duplicates
 //   npm run loadtest -- --players 80 --ramp 20000 --boards 3
 //
-// Each player: POST start -> GET revival -> (60%) POST revival answer -> waits its "play time" ->
+// Each player: POST start (nickname + its own email) -> GET revival -> (60%) POST revival answer -> waits its "play time" ->
 // POST finish with a summary that passes the server's plausibility and hearts checks.
 // Every request is retried with the same clientRunId until it gets an answer (like the phone's
 // outbox). --flaky drops 30% of requests: half before they are sent, half AFTER the server
 // handled them (the answer is thrown away), so the retry is a true duplicate.
 //
 // Checks: every player finished, board totalRuns grew by exactly N (no duplicate runs), every
-// repeated request got the same answer, and the board WebSockets saw the final count.
+// repeated request got the same answer, the board WebSockets saw the final count, and (contract
+// v3) a new start with an email that already played gets 409 email_already_played.
+// Emails are fake (lt-<player>-<random>@example.invalid) and never printed.
 // On localhost each player sends its own CF-Connecting-IP (like phones behind the tunnel),
 // so the per-IP rate limit sees 50 phones. Through the tunnel all players share this laptop's
 // IP: keep --ramp long enough (default 20 s) to stay under 300 requests / 10 s.
@@ -97,6 +99,7 @@ class Semaphore {
 const inFlight = new Semaphore(opts.maxInFlight);
 const stats = {
   sent: 0,
+  startConflicts: 0,
   answered: 0,
   droppedBefore: 0,
   droppedAfter: 0,
@@ -177,6 +180,7 @@ function backoff(attempt: number): number {
 
 interface PlayerResult {
   ok: boolean;
+  email: string;
   error?: string;
   runId?: string;
   duplicateMismatch?: string;
@@ -188,30 +192,29 @@ async function play(index: number): Promise<PlayerResult> {
   const deadline = Date.now() + opts.timeoutMs;
   const clientRunId = `lt-${TAG}-${index}`;
   const nickname = `LT${TAG}_${index}`;
+  const email = fakeEmail(index);
+  // One body for the first start and every retry: same clientRunId AND email -> same run, no 409.
+  const startBody = { clientRunId, nickname, email };
   const ip = opts.spoofIps ? `10.77.${index >> 8}.${index & 255}` : undefined;
   const runIds = new Set<string>();
 
   try {
-    const start = await untilAnswered(
-      () => call<StartRunResponse>('POST', ROUTES.runStart, { clientRunId, nickname }, ip),
-      deadline,
-    );
-    if (start.status !== 200) return { ok: false, error: `start ${start.status}` };
+    const startRun = () => call<StartRunResponse>('POST', ROUTES.runStart, startBody, ip);
+    const start = await untilAnswered(startRun, deadline);
+    if (start.status !== 200) return { ok: false, email, error: startError(start) };
     const startedAt = Date.now();
     const { runId, preset } = start.data;
     runIds.add(runId);
     // Same clientRunId again must give the same run.
-    const again = await untilAnswered(
-      () => call<StartRunResponse>('POST', ROUTES.runStart, { clientRunId, nickname }, ip),
-      deadline,
-    );
+    const again = await untilAnswered(startRun, deadline);
+    if (again.status !== 200) return { ok: false, email, error: startError(again) };
     runIds.add(again.data.runId);
 
     const revival = await untilAnswered(
       () => call<RevivalQuestionResponse>('GET', withId(ROUTES.runRevival, runId), undefined, ip),
       deadline,
     );
-    if (revival.status !== 200) return { ok: false, error: `revival ${revival.status}` };
+    if (revival.status !== 200) return { ok: false, email, error: `revival ${revival.status}` };
 
     let heartsGranted = 0;
     let duplicateMismatch: string | undefined;
@@ -223,7 +226,7 @@ async function play(index: number): Promise<PlayerResult> {
       const answer = () =>
         call<RevivalAnswerResponse>('POST', withId(ROUTES.runRevivalAnswer, runId), body, ip);
       const first = await untilAnswered(answer, deadline);
-      if (first.status !== 200) return { ok: false, error: `answer ${first.status}` };
+      if (first.status !== 200) return { ok: false, email, error: `answer ${first.status}` };
       heartsGranted = first.data.heartsGranted;
       const second = await untilAnswered(answer, deadline);
       if (second.data.heartsGranted !== heartsGranted) duplicateMismatch = 'revival answer changed';
@@ -247,15 +250,52 @@ async function play(index: number): Promise<PlayerResult> {
       call<FinishRunResponse>('POST', withId(ROUTES.runFinish, runId), summary, ip);
     const result = await untilAnswered(finish, deadline);
     if (result.status !== 200) {
-      return { ok: false, error: `finish ${result.status} ${JSON.stringify(result.data)}` };
+      return { ok: false, email, error: `finish ${result.status} ${JSON.stringify(result.data)}` };
     }
     const repeat = await untilAnswered(finish, deadline);
     if (repeat.data.score !== result.data.score) duplicateMismatch = 'finish score changed';
     if (runIds.size !== 1) duplicateMismatch = 'start gave two runIds';
-    return { ok: true, runId, duplicateMismatch, revived: heartsGranted === 1 };
+    return { ok: true, email, runId, duplicateMismatch, revived: heartsGranted === 1 };
   } catch (error) {
-    return { ok: false, error: (error as Error).message };
+    return { ok: false, email, error: (error as Error).message };
   }
+}
+
+/** Unique per player and per load test run; .invalid is a reserved domain, never delivered. */
+function fakeEmail(index: number): string {
+  return `lt-${index}-${TAG}${randomBytes(3).toString('hex')}@example.invalid`;
+}
+
+function errorCode(data: unknown): string | undefined {
+  return (data as { code?: string } | null)?.code;
+}
+
+/** A retried start must never get 409: count it, and keep the email out of the message. */
+function startError(answer: Answer<unknown>): string {
+  if (answer.status === 409) stats.startConflicts += 1;
+  return `start ${answer.status} ${errorCode(answer.data) ?? ''}`.trim();
+}
+
+/**
+ * Contract v3: a NEW clientRunId with an email that already played must get
+ * 409 email_already_played and must not create a run.
+ */
+async function checkEmailAlreadyPlayed(email: string): Promise<[boolean, string]> {
+  const body = {
+    clientRunId: `lt-${TAG}-again-${randomBytes(3).toString('hex')}`,
+    nickname: `LT${TAG}_again`,
+    email,
+  };
+  const ip = opts.spoofIps ? '10.77.255.254' : undefined;
+  const answer = await untilAnswered(
+    () => call<unknown>('POST', ROUTES.runStart, body, ip),
+    Date.now() + 30_000,
+  );
+  const code = errorCode(answer.data);
+  return [
+    answer.status === 409 && code === 'email_already_played',
+    `${answer.status} ${code ?? ''}`.trim(),
+  ];
 }
 
 // ---- Board screens (WebSocket, reconnecting like the real board) ----
@@ -346,6 +386,10 @@ async function main(): Promise<void> {
   const elapsed = (Date.now() - t0) / 1000;
 
   opts.flaky = false;
+  const usedEmail = results.find((r) => r.ok)?.email;
+  const [replayBlocked, replayDetail] = usedEmail
+    ? await checkEmailAlreadyPlayed(usedEmail)
+    : [false, 'no finished player to reuse'];
   const after = await boardTotal();
   const expected = before + opts.players;
   const boardDeadline = Date.now() + 10_000;
@@ -365,6 +409,12 @@ async function main(): Promise<void> {
       'board totalRuns grew by exactly N (0 duplicates)',
       after - before === opts.players,
       `${before} -> ${after} (+${after - before})`,
+    ],
+    ['retried starts never got 409', stats.startConflicts === 0, `${stats.startConflicts} x 409`],
+    [
+      'used email + new clientRunId -> 409 email_already_played (no new run)',
+      replayBlocked,
+      replayDetail,
     ],
     [
       'repeated requests gave the same answer',

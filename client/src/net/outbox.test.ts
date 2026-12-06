@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createOutbox, OUTBOX_STORAGE_KEY, OutboxExpiredError, type OutboxDeps } from './outbox';
+import {
+  createOutbox,
+  isQueueable,
+  OUTBOX_STORAGE_KEY,
+  OutboxExpiredError,
+  OutboxRefusedError,
+  type OutboxDeps,
+} from './outbox';
 
 class MemoryStorage {
   data = new Map<string, string>();
@@ -138,5 +145,45 @@ describe('outbox', () => {
     });
     await outbox.send(PATH, BODY);
     expect(sizes).toEqual([1, 0]);
+  });
+
+  describe('personal data (contract v3)', () => {
+    const START = { clientRunId: 'run-1', nickname: 'Ada', email: 'ada@example.invalid' };
+
+    it('queues only the finish request', () => {
+      expect(isQueueable(PATH, BODY)).toBe(true);
+      expect(isQueueable('/api/run/start', START)).toBe(false);
+      expect(isQueueable('/api/run/abc/revival/answer', { clientRunId: 'x' })).toBe(false);
+      expect(isQueueable('/api/admin/reset', { clientRunId: 'x' })).toBe(false);
+      expect(isQueueable(PATH, { ...BODY, email: 'ada@example.invalid' })).toBe(false);
+    });
+
+    it('refuses the start request and never writes it (or the email) to storage', async () => {
+      const storage = new MemoryStorage();
+      const send = vi.fn();
+      const { outbox } = setup(send, storage);
+      await expect(outbox.send('/api/run/start', START)).rejects.toBeInstanceOf(OutboxRefusedError);
+      expect(send).not.toHaveBeenCalled();
+      expect(storage.data.size).toBe(0);
+    });
+
+    it('drops a stored start request (or anything with an email) on flush', () => {
+      const storage = new MemoryStorage();
+      const stored = [
+        { key: 'a', path: '/api/run/start', body: START, createdAt: Date.now() },
+        {
+          key: 'b',
+          path: PATH,
+          body: { ...BODY, email: 'x@example.invalid' },
+          createdAt: Date.now(),
+        },
+      ];
+      storage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(stored));
+      const send = vi.fn();
+      const { outbox } = setup(send, storage);
+      outbox.flush();
+      expect(send).not.toHaveBeenCalled();
+      expect(storage.getItem(OUTBOX_STORAGE_KEY)).toBe('[]');
+    });
   });
 });
