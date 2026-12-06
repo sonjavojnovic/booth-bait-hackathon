@@ -139,30 +139,38 @@ with `code` `'not_found'` (unknown run) or `'conflict'` (run not finished yet). 
 
 ### Try it with curl
 
-Start `npm run dev`, open http://localhost:5173/board, then in a second terminal (Git Bash):
+Start `npm run dev`, open http://localhost:5173/board, then paste this into a second Git Bash
+terminal (only the lines, not the ``` fences). Every paste uses a new `clientRunId`, so it always
+creates a new run.
 
 ```sh
 B=http://localhost:5173
+J='content-type: application/json'
+runid() { sed -E 's/.*"runId":"([^"]+)".*/\1/'; }
+NICK=Owl$RANDOM
 
-# 1. start a run (run it twice: same runId)
-curl -s -X POST $B/api/run/start -H 'content-type: application/json' \
-  -d '{"clientRunId":"curl-1","nickname":"NightOwl"}'
+# 1. start a run, twice with the same clientRunId: both print the same runId
+START="{\"clientRunId\":\"$NICK\",\"nickname\":\"$NICK\"}"
+curl -s -X POST $B/api/run/start -H "$J" -d "$START"; echo
+ID=$(curl -s -X POST $B/api/run/start -H "$J" -d "$START" | runid)
+echo "runId: $ID"
 
-# 2. copy the runId, wait a few seconds, then finish it -> the board updates live
-ID=<runId from step 1>
-curl -s -X POST $B/api/run/$ID/finish -H 'content-type: application/json' \
-  -d '{"clientRunId":"curl-1","floors":3,"burnouts":0,"survivalMs":3000}'
+# 2. wait, then finish it: the board shows the new row
+sleep 4
+FINISH="{\"clientRunId\":\"$NICK\",\"floors\":3,\"burnouts\":0,\"survivalMs\":3000}"
+curl -s -X POST $B/api/run/$ID/finish -H "$J" -d "$FINISH"; echo
 
-# 3. an impossible result is rejected with 422 (start a new run first)
-curl -s -w ' %{http_code}\n' -X POST $B/api/run/$ID/finish -H 'content-type: application/json' \
-  -d '{"clientRunId":"curl-1","floors":999,"burnouts":0,"survivalMs":3000}'
+# 3. a new run with an impossible result: rejected with 422
+BAD=$(curl -s -X POST $B/api/run/start -H "$J" -d "{\"clientRunId\":\"x$NICK\",\"nickname\":\"Cheater\"}" | runid)
+CHEAT="{\"clientRunId\":\"x$NICK\",\"floors\":999,\"burnouts\":0,\"survivalMs\":3000}"
+curl -s -w ' %{http_code}\n' -X POST $B/api/run/$BAD/finish -H "$J" -d "$CHEAT"
 
 # 4. the board data
-curl -s $B/api/board
+curl -s $B/api/board; echo
 ```
 
-Floors must fit the time you waited: about 1 floor per second on `normal` (plus 3 s and 2 floors
-of slack). In PowerShell use `curl.exe` and put the JSON in a file (`-d "@body.json"`).
+Floors must fit the time waited: about 1 floor per second on `normal` (plus 3 s and 2 floors of
+slack). In PowerShell use `curl.exe` and put the JSON in a file (`-d "@body.json"`).
 
 ## Environment variables
 
