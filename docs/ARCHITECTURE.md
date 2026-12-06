@@ -101,8 +101,68 @@ All `/api/admin/*` requests send the PIN in the `x-admin-pin` header. The PIN co
 append new ones, never edit old ones. Times are ms since epoch, booleans are 0/1.
 
 - `events(id, name, started_at, archived_at)`: the current event has `archived_at IS NULL`.
-- `runs(id TEXT PK, client_run_id UNIQUE, event_id, nickname, seed, started_at, finished_at, floors, burnouts, survival_ms, correct, score, tier, prize_claimed, hidden)`
+- `runs(id TEXT PK, client_run_id UNIQUE, event_id, nickname, seed, started_at, finished_at, floors, burnouts, survival_ms, correct, score, tier, prize_claimed, hidden, preset)`
+  (`preset` added by S3 in migration 2: the preset the run started with, used for its score.
+  Indexes: `(event_id, score DESC)` and `(event_id, finished_at DESC)`.)
 - `settings(key PK, value)`: runtime settings changed in admin (for example the join link).
+
+## Server (S3: runs, board, live updates)
+
+Files: `server/src/routes/run.ts`, `server/src/routes/board.ts`, `server/src/ws.ts`, `server/src/db.ts`.
+
+- `POST /api/run/start` validates the nickname (3-12 of `A-Z a-z 0-9 _ -`, small blocklist), creates
+  the run in the current event with a random seed, the active preset and the server time.
+  The same `clientRunId` returns the same run (also after a restart).
+- `POST /api/run/:id/finish` checks the result against the server clock
+  (`maxPlausibleFloors(elapsed + 3 s) + 2 floors`, `survivalMs <= elapsed + 3 s`,
+  `burnouts <= maxBurnouts`), stores it with the pre-quiz score, or answers 422 `implausible`.
+  A finished run is never changed again; repeating the call returns the stored result.
+- `GET /api/board` and every WS message return a `BoardSnapshot` for the current event: top 10
+  (finished, not hidden; `top[0]` is tonight's leader), 5 most recent, `totalRuns`, `joinUrl`
+  (from `appState.publicUrl`) and the extra `totalPlayers` (distinct nicknames, see
+  `docs/CONTRACT_REQUESTS.md`).
+- `WS /ws/board` sends a snapshot on connect, then a new snapshot (debounced 250 ms) after every
+  `notifyBoard()`. Ping every 15 s; sockets that miss a pong are dropped.
+- Rate limit: 30 requests / 10 s per client IP (`CF-Connecting-IP`) on these routes, 429 after that.
+
+Functions for other sessions (all in `server/src/db.ts`):
+
+| Function                      | Who calls it | What it does                                                               |
+| ----------------------------- | ------------ | -------------------------------------------------------------------------- |
+| `finalizeRun(runId, correct)` | S4 quiz      | final score + tier with `shared/scoring.ts` in a transaction, then refresh |
+| `getRun(runId)`               | S4, S5       | the `Run` or `undefined`                                                   |
+| `notifyBoard()`               | S5 admin     | refresh every board: after hide-run, reset, or a new join link / name      |
+
+`finalizeRun` is idempotent (a second call returns the stored result) and throws `RunStateError`
+with `code` `'not_found'` (unknown run) or `'conflict'` (run not finished yet). It already calls
+`notifyBoard()`. `notifyBoard` is also re-exported from `server/src/ws.ts`.
+
+### Try it with curl
+
+Start `npm run dev`, open http://localhost:5173/board, then in a second terminal (Git Bash):
+
+```sh
+B=http://localhost:5173
+
+# 1. start a run (run it twice: same runId)
+curl -s -X POST $B/api/run/start -H 'content-type: application/json' \
+  -d '{"clientRunId":"curl-1","nickname":"NightOwl"}'
+
+# 2. copy the runId, wait a few seconds, then finish it -> the board updates live
+ID=<runId from step 1>
+curl -s -X POST $B/api/run/$ID/finish -H 'content-type: application/json' \
+  -d '{"clientRunId":"curl-1","floors":3,"burnouts":0,"survivalMs":3000}'
+
+# 3. an impossible result is rejected with 422 (start a new run first)
+curl -s -w ' %{http_code}\n' -X POST $B/api/run/$ID/finish -H 'content-type: application/json' \
+  -d '{"clientRunId":"curl-1","floors":999,"burnouts":0,"survivalMs":3000}'
+
+# 4. the board data
+curl -s $B/api/board
+```
+
+Floors must fit the time you waited: about 1 floor per second on `normal` (plus 3 s and 2 floors
+of slack). In PowerShell use `curl.exe` and put the JSON in a file (`-d "@body.json"`).
 
 ## Environment variables
 
