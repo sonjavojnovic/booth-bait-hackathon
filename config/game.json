@@ -1,8 +1,8 @@
 {
   "presets": {
     "easy": {
-      "climbSpeedStart": 1.0,
-      "climbAcceleration": 0.045,
+      "climbSpeedStart": 1.7,
+      "climbAcceleration": 0.025,
       "litChanceStart": 0.02,
       "litChancePerFloor": 0.0004,
       "litChanceMax": 0.35,
@@ -18,8 +18,8 @@
       }
     },
     "normal": {
-      "climbSpeedStart": 1.2,
-      "climbAcceleration": 0.06,
+      "climbSpeedStart": 2.0,
+      "climbAcceleration": 0.035,
       "litChanceStart": 0.0,
       "litChancePerFloor": 0.0005,
       "litChanceMax": 0.4,
@@ -35,8 +35,8 @@
       }
     },
     "hard": {
-      "climbSpeedStart": 1.4,
-      "climbAcceleration": 0.075,
+      "climbSpeedStart": 2.3,
+      "climbAcceleration": 0.05,
       "litChanceStart": 0.01,
       "litChancePerFloor": 0.0006,
       "litChanceMax": 0.45,

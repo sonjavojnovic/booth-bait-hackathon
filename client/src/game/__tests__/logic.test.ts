@@ -52,13 +52,15 @@ describe('climb speed', () => {
     expect(climbSpeed(normal, 0, 1)).toBe(normal.climbSpeedStart);
   });
 
-  it('rises clearly on normal: at least 2x between 0 and 30 s at mid momentum', () => {
+  it('starts fast on normal and still rises clearly over the first 30 s', () => {
     const normal = game.presets.normal;
     const at = (s: number): number => climbSpeed(normal, s * 1000, 0.5);
-    expect(at(10)).toBeGreaterThan(at(0) * 1.3);
-    expect(at(20)).toBeGreaterThan(at(10) * 1.2);
-    expect(at(30)).toBeGreaterThan(at(20) * 1.15);
-    expect(at(30)).toBeGreaterThanOrEqual(at(0) * 2);
+    // No slow warm-up: the first seconds already move (players were lost at the start).
+    expect(at(0)).toBeGreaterThanOrEqual(1.8);
+    expect(at(10)).toBeGreaterThan(at(0) * 1.15);
+    expect(at(20)).toBeGreaterThan(at(10) * 1.1);
+    expect(at(30)).toBeGreaterThan(at(20) * 1.1);
+    expect(at(30)).toBeGreaterThanOrEqual(at(0) * 1.5);
   });
 
   it('a lit window at the top stays on screen at least 1.5 s at the cap', () => {
