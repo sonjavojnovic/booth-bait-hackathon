@@ -1,4 +1,4 @@
-/* global self, caches, fetch, Request, URL */
+/* global self, caches, fetch, Request, URL, setTimeout */
 // Service worker template. NOT bundled: the 'allnighter-pwa' plugin in client/vite.config.ts
 // fills in VERSION and PRECACHE at build time and writes client/dist/sw.js.
 //

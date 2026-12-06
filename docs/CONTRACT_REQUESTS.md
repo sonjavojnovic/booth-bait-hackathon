@@ -96,3 +96,14 @@ Template:
 - Why: the results screen shows this code under "Show this screen at the booth" so staff can find
   the run and press claim-prize.
 - Local workaround: none needed on the results side (`shortCode()` in client/src/quiz/resultsState.ts).
+
+## DATA_DIR env for a throwaway test database
+
+- Session: S6 (booth)
+- File(s): server/src/paths.ts (S1/S3)
+- What: `data: process.env.DATA_DIR ? resolve(process.env.DATA_DIR) : fromRepoRoot('data/')`.
+- Why: `npm run loadtest` and `npm run restart-test` must write into the real `data/allnighter.db`
+  today (nicknames `LT....`), so the board has to be reset after testing. With DATA_DIR,
+  restart-test could start its own server on a temp folder and leave the booth data alone.
+- Local workaround: documented in README "Checks before doors open": run tests before the event,
+  then `npm run reset-day`.

@@ -8,3 +8,5 @@ data/*.db-shm
 .idea/workspace.xml
 .idea/shelf/
 .idea/
+data/join-url.txt
+data/booth-pids.json

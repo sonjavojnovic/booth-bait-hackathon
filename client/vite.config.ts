@@ -63,7 +63,7 @@ function pwa(): Plugin {
           },
           {
             tag: 'meta',
-            attrs: { name: 'apple-mobile-web-app-capable', content: 'yes' },
+            attrs: { name: 'mobile-web-app-capable', content: 'yes' },
             injectTo: 'head',
           },
           { tag: 'script', attrs: { type: 'module', src: '/src/net/pwa.ts' }, injectTo: 'body' },
