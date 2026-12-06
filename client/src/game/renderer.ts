@@ -100,6 +100,7 @@ export function renderGame(
   drawEffects(ctx, fx, world.climb);
   if (!world.started && world.phase === 'playing') drawStarterHint(ctx, world, overlay.clockMs);
   ctx.restore();
+  if (world.phase === 'playing') drawStartHint(ctx, world, overlay.clockMs);
 
   if (fx.flash > 0) {
     ctx.globalAlpha = fx.flash * 0.35;
@@ -429,21 +430,47 @@ function drawStarterHint(ctx: CanvasRenderingContext2D, world: World, clockMs: n
   ctx.fillRect(x + w - 1, y, 1, h);
   ctx.globalAlpha = 1;
 
-  // The hint sits on the street below the building, so it never covers a window, with an
-  // arrow pointing up into the starter window.
-  const text = 'TAP THE LIT WINDOW';
-  const half = Math.ceil(textWidth(text) / 2) + 3;
-  const cx = Math.round(Math.max(half, Math.min(GAME_WIDTH - half, r.x + r.w / 2)));
-  const textY = r.y + r.h + 13;
-  ctx.fillStyle = PALETTE.hudBg;
-  ctx.fillRect(cx - half, textY - 2, half * 2, 9);
-  drawText(ctx, text, cx, textY, { color: PALETTE.windowLit, align: 'center' });
-  // Arrow pointing up at the starter window, bobbing.
+  // The text hint is drawn by drawStartHint (upper middle). Arrow pointing up at the starter
+  // window, bobbing.
   const ax = Math.round(r.x + r.w / 2);
   const tip = r.y + r.h + 3 + (Math.floor(clockMs / 250) % 2);
   ctx.fillStyle = PALETTE.windowLit;
   for (let i = 0; i < 4; i++) ctx.fillRect(ax - i, tip + i, 1 + i * 2, 1);
   ctx.fillRect(ax - 1, tip + 4, 3, 4);
+}
+
+// S7 hook 2: the start hint. Fades in over 500 ms, fades out in 200 ms after the first tap.
+const START_HINT = 'Tap a lit window to start the game';
+const START_HINT_FADE_IN_MS = 500;
+const START_HINT_FADE_OUT_MS = 200;
+
+/**
+ * Opacity of the start hint: fades in with the screen clock, then out over the first
+ * 200 ms of play (world.timeMs counts from the first tap). 0 when it is not shown.
+ */
+export function startHintAlpha(started: boolean, clockMs: number, playMs: number): number {
+  const fadeIn = Math.min(1, Math.max(0, clockMs / START_HINT_FADE_IN_MS));
+  if (!started) return fadeIn;
+  return fadeIn * Math.max(0, 1 - playMs / START_HINT_FADE_OUT_MS);
+}
+
+/**
+ * The start hint sits in the gap between the window rows of floors 4 and 5 at the start
+ * position, so it never covers a window.
+ */
+function drawStartHint(ctx: CanvasRenderingContext2D, world: World, clockMs: number): void {
+  const alpha = startHintAlpha(world.started, clockMs, world.timeMs);
+  if (alpha <= 0) return;
+  const below = windowRect(1, 4, 0, 0).y;
+  const above = windowRect(1, 5, 0, 0);
+  const textY = Math.round((above.y + above.h + below) / 2 - 2);
+  const half = Math.ceil(textWidth(START_HINT) / 2) + 3;
+  const cx = GAME_WIDTH / 2;
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = PALETTE.hudBg;
+  ctx.fillRect(cx - half, textY - 2, half * 2, 9);
+  drawText(ctx, START_HINT, cx, textY, { color: PALETTE.windowLit, align: 'center' });
+  ctx.globalAlpha = 1;
 }
 
 function drawGameOver(ctx: CanvasRenderingContext2D, info: NonNullable<Overlay['gameOver']>): void {
