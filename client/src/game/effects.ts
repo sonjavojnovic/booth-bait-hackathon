@@ -51,6 +51,8 @@ export interface Effects {
   flash: number;
   /** The HUD hearts wobble while this is above 0. */
   heartShakeMs: number;
+  /** Quick white flash (about one frame) when the speed goes up. */
+  speedFlashMs: number;
 }
 
 export function createEffects(): Effects {
@@ -62,6 +64,7 @@ export function createEffects(): Effects {
     shakePower: 0,
     flash: 0,
     heartShakeMs: 0,
+    speedFlashMs: 0,
   };
 }
 
@@ -130,6 +133,11 @@ export function heartShake(fx: Effects): void {
   fx.heartShakeMs = 450;
 }
 
+/** A one-frame white flash for a speed-up. */
+export function speedFlash(fx: Effects): void {
+  fx.speedFlashMs = 17;
+}
+
 export function shake(fx: Effects, power: number, ms: number): void {
   fx.shakePower = Math.max(fx.shakePower, power);
   fx.shakeMs = Math.max(fx.shakeMs, ms);
@@ -150,6 +158,7 @@ export function updateEffects(fx: Effects, dtMs: number): void {
   for (const c of fx.crosses) c.ageMs += dtMs;
   fx.crosses = fx.crosses.filter((c) => c.ageMs < CROSS_MS);
   fx.heartShakeMs = Math.max(0, fx.heartShakeMs - dtMs);
+  fx.speedFlashMs = Math.max(0, fx.speedFlashMs - dtMs);
   fx.shakeMs = Math.max(0, fx.shakeMs - dtMs);
   if (fx.shakeMs === 0) fx.shakePower = 0;
   fx.flash = Math.max(0, fx.flash - dt * 3);

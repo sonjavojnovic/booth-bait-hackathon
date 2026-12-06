@@ -1,7 +1,7 @@
 // Tiny WebAudio sound effects made from oscillators: no audio files.
 // Browsers only allow audio after a user gesture, so call unlockAudio() from a tap handler.
 
-type Sound = 'boost' | 'buzz' | 'missed' | 'revived' | 'gameOver' | 'start';
+type Sound = 'boost' | 'buzz' | 'missed' | 'revived' | 'gameOver' | 'start' | 'whoosh';
 
 let audio: AudioContext | null = null;
 
@@ -67,6 +67,11 @@ export function playSound(sound: Sound): void {
       case 'gameOver':
         tone(audio, 'triangle', 440, 220, now, 0.25, 0.1);
         tone(audio, 'triangle', 330, 110, now + 0.22, 0.45, 0.1);
+        break;
+      case 'whoosh':
+        // Speed up: a quick rising sweep.
+        tone(audio, 'triangle', 180, 1400, now, 0.22, 0.06);
+        tone(audio, 'sawtooth', 90, 500, now, 0.18, 0.015);
         break;
       case 'start':
         tone(audio, 'square', 523, 523, now, 0.07, 0.05);

@@ -1,16 +1,16 @@
 {
   "presets": {
     "easy": {
-      "climbSpeedStart": 1.3,
-      "climbAcceleration": 0.02,
-      "litChanceStart": 0.05,
-      "litChancePerFloor": 0.001,
-      "litChanceMax": 0.1,
+      "climbSpeedStart": 1.0,
+      "climbAcceleration": 0.045,
+      "litChanceStart": 0.02,
+      "litChancePerFloor": 0.0004,
+      "litChanceMax": 0.35,
       "windowsPerFloorMin": 4,
       "windowsPerFloorMax": 6,
       "maxHearts": 3,
       "maxRevivals": 1,
-      "maxRunMs": 60000,
+      "maxRunMs": 900000,
       "scoring": {
         "pointsPerFloor": 10,
         "pointsPerSecondSurvived": 2,
@@ -18,16 +18,16 @@
       }
     },
     "normal": {
-      "climbSpeedStart": 1.6,
-      "climbAcceleration": 0.03,
-      "litChanceStart": 0.04,
-      "litChancePerFloor": 0.001,
-      "litChanceMax": 0.08,
+      "climbSpeedStart": 1.2,
+      "climbAcceleration": 0.06,
+      "litChanceStart": 0.0,
+      "litChancePerFloor": 0.0005,
+      "litChanceMax": 0.4,
       "windowsPerFloorMin": 4,
       "windowsPerFloorMax": 6,
       "maxHearts": 3,
       "maxRevivals": 1,
-      "maxRunMs": 60000,
+      "maxRunMs": 900000,
       "scoring": {
         "pointsPerFloor": 10,
         "pointsPerSecondSurvived": 2,
@@ -35,16 +35,16 @@
       }
     },
     "hard": {
-      "climbSpeedStart": 1.9,
-      "climbAcceleration": 0.04,
-      "litChanceStart": 0.04,
-      "litChancePerFloor": 0.001,
-      "litChanceMax": 0.08,
+      "climbSpeedStart": 1.4,
+      "climbAcceleration": 0.075,
+      "litChanceStart": 0.01,
+      "litChancePerFloor": 0.0006,
+      "litChanceMax": 0.45,
       "windowsPerFloorMin": 4,
       "windowsPerFloorMax": 6,
       "maxHearts": 3,
       "maxRevivals": 1,
-      "maxRunMs": 60000,
+      "maxRunMs": 900000,
       "scoring": {
         "pointsPerFloor": 10,
         "pointsPerSecondSurvived": 2,

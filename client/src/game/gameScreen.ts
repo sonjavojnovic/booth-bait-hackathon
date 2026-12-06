@@ -1,7 +1,8 @@
 // The 'game' screen: wires the world, loop, input, effects, sound and renderer together.
 // At 0 hearts it freezes and asks the revival question (client/src/quiz/revival.ts).
 // At the end it shows the game-over panel for 1.5 s and goes to the results screen,
-// which sends POST /api/run/:id/finish.
+// which sends POST /api/run/:id/finish. There is no time limit: the run ends on hearts
+// (or, never in practice, on the 15-minute backstop: "Sunrise!").
 
 import type { ScreenContext, Screen } from '../main';
 import { GAME_HEIGHT, GAME_WIDTH } from '../canvas';
@@ -15,11 +16,12 @@ import {
   shake,
   smokePuff,
   sparkleBurst,
+  speedFlash,
   updateEffects,
   type Effects,
 } from './effects';
 import { guardCanvas, listenForTaps } from './input';
-import { windowRect, type WindowRef } from './layout';
+import { HUD_HEIGHT, windowRect, type WindowRef } from './layout';
 import { scorePreview } from './logic';
 import { createLoop } from './loop';
 import { PALETTE } from './palette';
@@ -217,6 +219,11 @@ function playEffects(run: RunState, event: WorldEvent): void {
       playSound('missed');
       break;
     }
+    case 'speedUp':
+      popText(fx, 'SPEED UP!', GAME_WIDTH / 2, HUD_HEIGHT + 14, null, PALETTE.windowLit);
+      speedFlash(fx);
+      playSound('whoosh');
+      break;
     case 'outOfHearts':
     case 'timeUp':
       break;
@@ -225,15 +232,24 @@ function playEffects(run: RunState, event: WorldEvent): void {
 
 function overlayFor(run: RunState): Overlay {
   const { world } = run;
-  const overlay: Overlay = { hint: null, down: false, resume: null, gameOver: null };
-  if (run.phase === 'play' && !world.started) overlay.hint = 'TAP A LIT WINDOW!';
-  else if (run.phase === 'play' && world.timeMs < HINT_MS) overlay.hint = 'TAP THE LIT WINDOWS!';
+  const overlay: Overlay = {
+    hint: null,
+    down: false,
+    resume: null,
+    gameOver: null,
+    clockMs: run.screenMs,
+  };
+  // Before the first tap the renderer points at the starter window itself.
+  if (run.phase === 'play' && world.started && world.timeMs < HINT_MS) {
+    overlay.hint = 'TAP THE LIT WINDOWS!';
+  }
   if (run.phase === 'revival') overlay.down = true;
   if (run.phase === 'resume') overlay.resume = 1 - run.phaseMs / RESUME_MS;
   if (run.phase === 'over') {
     const summary = runSummary(world);
     overlay.gameOver = {
       title: world.over === 'time' ? 'SUNRISE!' : 'LIGHTS OUT!',
+      subtitle: world.over === 'time' ? 'YOU BEAT THE NIGHT' : null,
       floors: summary.floors,
       score: scorePreview(summary, world.heartsGranted > 0, world.preset),
     };

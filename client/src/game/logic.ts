@@ -12,8 +12,18 @@ import { computeScore, type DifficultyPreset, type FinishRunRequest } from '@all
 
 /** Gameplay tuning that is not in config/game.json (it does not affect plausibility). */
 export const TUNING = {
-  /** Speed factor at zero momentum. Momentum 1 gives factor 1 (the preset speed). */
-  minSpeedFactor: 0.7,
+  /**
+   * Speed factor at zero momentum. Momentum 1 gives factor 1 (the preset speed). High, so
+   * momentum does not hide the speed ramp: boosts only matter a little.
+   */
+  minSpeedFactor: 0.85,
+  /**
+   * Fastest climb in floors per second, whatever the preset says. A window that appears at
+   * the top then stays on screen about 1.9 s (8.4 floors of travel / 4.5).
+   */
+  maxClimbSpeedCap: 4.5,
+  /** A speed-up step (pop text, whoosh, HUD level) every this much active play. */
+  speedLevelMs: 10_000,
   momentumStart: 0.3,
   /** Momentum added per Air boost. */
   momentumPerBoost: 0.06,
@@ -31,6 +41,11 @@ export const TUNING = {
    * one heart you just won is not lost to a window you had no time to reach.
    */
   reviveGraceMs: 2000,
+  /**
+   * After the first tap, lit windows that leave the frame during this time cost no heart: a
+   * player who first taps a higher window does not lose a heart to a low one.
+   */
+  startGraceMs: 1500,
 } as const;
 
 export function clamp(value: number, min: number, max: number): number {
@@ -48,9 +63,35 @@ export function maxClimbSpeed(preset: DifficultyPreset, elapsedMs: number): numb
   return preset.climbSpeedStart + preset.climbAcceleration * (elapsedMs / 1000);
 }
 
-/** Actual climb speed in floors per second. */
+/** Actual climb speed in floors per second: never above maxClimbSpeed() nor the cap. */
 export function climbSpeed(preset: DifficultyPreset, elapsedMs: number, momentum: number): number {
-  return maxClimbSpeed(preset, elapsedMs) * speedFactor(momentum);
+  return Math.min(
+    maxClimbSpeed(preset, elapsedMs) * speedFactor(momentum),
+    TUNING.maxClimbSpeedCap,
+  );
+}
+
+/** The preset speed curve with the cap, for display: how fast the climb is meant to be. */
+export function targetClimbSpeed(preset: DifficultyPreset, elapsedMs: number): number {
+  return Math.min(maxClimbSpeed(preset, elapsedMs), TUNING.maxClimbSpeedCap);
+}
+
+/** Speed shown in the HUD as a multiple of the start speed ("x1.0" at the start). */
+export function speedMultiplier(preset: DifficultyPreset, elapsedMs: number): number {
+  return targetClimbSpeed(preset, elapsedMs) / preset.climbSpeedStart;
+}
+
+/**
+ * Speed level: +1 every speedLevelMs of active play while the speed still grows. Once the
+ * preset curve has reached the cap there are no more steps (the speed no longer changes).
+ */
+export function speedLevel(preset: DifficultyPreset, elapsedMs: number): number {
+  let level = 0;
+  for (let k = 1; k * TUNING.speedLevelMs <= elapsedMs; k++) {
+    if (maxClimbSpeed(preset, (k - 1) * TUNING.speedLevelMs) >= TUNING.maxClimbSpeedCap) break;
+    level = k;
+  }
+  return level;
 }
 
 export function momentumAfterBoost(momentum: number): number {
@@ -71,6 +112,16 @@ export type RunSummary = Omit<FinishRunRequest, 'clientRunId'>;
 /** Hearts lost so far. The server checks this is between maxHearts and maxHearts + granted. */
 export function heartsLost(summary: Pick<RunSummary, 'misTaps' | 'missedWindows'>): number {
   return summary.misTaps + summary.missedWindows;
+}
+
+/** Elapsed play time for the HUD, counting up: 0:00, 0:59, 1:00, ... 10:00, 59:59, 1:00:00. */
+export function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, '0');
+  if (hours > 0) return `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`;
+  return `${minutes}:${seconds}`;
 }
 
 /** Score for display only. The server computes the real score. */

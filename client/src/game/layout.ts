@@ -41,8 +41,23 @@ export function windowKey(floor: number, index: number): string {
   return `${floor}:${index}`;
 }
 
-/** Left x of window `index` on a floor with `count` windows, spread evenly. */
-export function windowX(count: number, index: number): number {
+/**
+ * Window x positions on the ground floor: left and right of the dorm door (x 79-101) and of
+ * Kodee standing beside it (x 103-119).
+ */
+const GROUND_WINDOW_X: Readonly<Record<number, readonly number[]>> = {
+  1: [40],
+  2: [40, 136],
+  3: [22, 52, 140],
+};
+
+/**
+ * Left x of window `index` on a floor with `count` windows: spread evenly, except on the
+ * ground floor where the windows sit beside the door.
+ */
+export function windowX(count: number, index: number, floor = 1): number {
+  const ground = floor === 0 ? GROUND_WINDOW_X[count] : undefined;
+  if (ground) return ground[index] ?? ground[0]!;
   const gap = (BUILDING_WIDTH - count * WINDOW_WIDTH) / (count + 1);
   return Math.round(BUILDING_LEFT + gap + index * (WINDOW_WIDTH + gap));
 }
@@ -55,7 +70,7 @@ export function floorTopY(floor: number, climb: number): number {
 /** Screen rectangle of window `index` on a floor with `count` windows. */
 export function windowRect(count: number, floor: number, index: number, climb: number): Rect {
   return {
-    x: windowX(count, index),
+    x: windowX(count, index, floor),
     y: floorTopY(floor, climb) + WINDOW_TOP_OFFSET,
     w: WINDOW_WIDTH,
     h: WINDOW_HEIGHT,
