@@ -5,6 +5,10 @@
 // Admin-only data lives in two extra tables created here (prize claim times and the replies of
 // one-shot POSTs such as reset). Runtime settings live in the shared `settings` table and
 // override config/event.json, also after a restart.
+//
+// Personal data: emails appear only in the PIN-protected runs/stats responses and the CSV.
+// They are never logged (the runs route, whose ?q= may hold an email, logs warnings only)
+// and never passed to notifyBoard (the board snapshot comes from db.ts and has no email).
 
 import { timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
@@ -17,6 +21,8 @@ import {
   type AdminRunRow,
   type AdminSettings,
   type AdminStatsResponse,
+  type AllowReplayResponse,
+  type DeleteEmailsResponse,
   type BoardEntry,
   type PresetName,
   type QuizConfig,
@@ -28,6 +34,8 @@ import type { AppConfig } from '@allnighter/shared/config';
 import { appState } from '../appState';
 import { clientIp } from '../clientIp';
 import {
+  allowReplay,
+  deleteAllEmails,
   getBoardData,
   getCurrentEvent,
   getDb,
@@ -53,12 +61,16 @@ export const ADMIN_ROUTES = {
   reset: ROUTES.adminReset,
   exportCsv: '/api/admin/export.csv',
   publicUrl: '/api/admin/public-url',
+  deleteEmails: ROUTES.adminDeleteEmails,
+  allowReplay: ROUTES.adminAllowReplay,
   // Older contract routes, kept so client/src/net/api.ts keeps working.
   claimPrizeLegacy: ROUTES.adminClaimPrize,
   hideRunLegacy: ROUTES.adminHideRun,
 } as const;
 
 export interface AdminRunDetails extends AdminRunRow {
+  /** Personal data, admin only. null: older run, deleted emails or a released run. */
+  email: string | null;
   /** First 6 characters of the run id, upper case. Staff search by it. */
   shortCode: string;
   preset: PresetName;
@@ -326,6 +338,31 @@ export function parseResetBody(body: unknown): Parsed<ResetDetailsRequest> {
   return { ok: true, value: { clientRunId, eventName, confirm } };
 }
 
+function parseClientRunId(value: unknown): string | null {
+  return typeof value === 'string' && value.length >= 1 && value.length <= 64 ? value : null;
+}
+
+export function parseClientRunIdAndRunId(
+  body: unknown,
+): Parsed<{ clientRunId: string; runId: string }> {
+  if (!isObject(body)) return { ok: false, error: 'Body must be a JSON object' };
+  const clientRunId = parseClientRunId(body.clientRunId);
+  if (!clientRunId) return { ok: false, error: 'clientRunId must be a string of 1-64 characters' };
+  if (typeof body.runId !== 'string' || body.runId.length === 0) {
+    return { ok: false, error: 'runId is missing' };
+  }
+  return { ok: true, value: { clientRunId, runId: body.runId } };
+}
+
+/** Returns the clientRunId when staff typed DELETE exactly. */
+export function parseDeleteEmailsBody(body: unknown): Parsed<string> {
+  if (!isObject(body)) return { ok: false, error: 'Body must be a JSON object' };
+  const clientRunId = parseClientRunId(body.clientRunId);
+  if (!clientRunId) return { ok: false, error: 'clientRunId must be a string of 1-64 characters' };
+  if (body.confirm !== 'DELETE') return { ok: false, error: 'Type DELETE to confirm' };
+  return { ok: true, value: clientRunId };
+}
+
 // ---- PIN check ----
 
 /** Constant-time compare, so the PIN cannot be guessed from response times. */
@@ -431,7 +468,8 @@ function eventTotals(db: Db, eventId: number): EventTotals {
   return db
     .prepare(
       `SELECT COUNT(*) AS totalRuns,
-              COUNT(DISTINCT lower(nickname)) AS players,
+              COUNT(DISTINCT COALESCE('email:' || email, 'nick:' || lower(nickname)))
+                AS players,
               COALESCE(SUM(finished_at IS NOT NULL), 0) AS finishedRuns,
               COALESCE(SUM(finished_at IS NOT NULL AND revival_correct IS NOT NULL), 0)
                 AS revivalsAnswered,
@@ -493,7 +531,7 @@ export function buildStats(db: Db, now = Date.now()): AdminStatsDetails {
     leader: getBoardData(event.id, db, { top: 1, recent: 0 }).top[0] ?? null,
     activePreset: appState.config.event.activePreset,
     joinUrl: appState.publicUrl,
-    runs: listRuns(db, event.id, '', 20),
+    runs: listRuns(db, event.id, { limit: 20 }),
   };
 }
 
@@ -511,6 +549,7 @@ function toAdminRun(row: RunWithClaim): AdminRunDetails {
     runId: run.id,
     shortCode: shortCode(run.id),
     nickname: run.nickname,
+    email: row.email,
     score: run.score,
     floors: run.floors,
     revivalCorrect: run.revivalCorrect,
@@ -537,16 +576,37 @@ const RUNS_WITH_CLAIM = `
   SELECT runs.*, admin_prize_claims.claimed_at AS claimed_at
   FROM runs LEFT JOIN admin_prize_claims ON admin_prize_claims.run_id = runs.id`;
 
-/** Newest runs of an event, optionally only those whose nickname or short code matches `q`. */
-export function listRuns(db: Db, eventId: number, q: string, limit = 100): AdminRunDetails[] {
-  const search = q.trim().slice(0, 32);
+/** 'winners': finished runs with a tier, plus the current leader (staff contact them). */
+export type RunsFilter = 'all' | 'winners';
+
+export function parseRunsFilter(value: unknown): RunsFilter {
+  return value === 'winners' ? 'winners' : 'all';
+}
+
+export interface ListRunsOptions {
+  /** Part of a nickname or email, or the start of a short code. */
+  q?: string;
+  filter?: RunsFilter;
+  limit?: number;
+}
+
+/** Newest runs of an event, optionally searched and filtered. */
+export function listRuns(db: Db, eventId: number, options: ListRunsOptions = {}) {
+  const search = (options.q ?? '').trim().slice(0, 64);
+  const winnersOnly = options.filter === 'winners' ? 1 : 0;
+  const leaderId = winnersOnly
+    ? (getBoardData(eventId, db, { top: 1, recent: 0 }).top[0]?.runId ?? '')
+    : '';
   const rows = db
     .prepare(
       `${RUNS_WITH_CLAIM}
        WHERE runs.event_id = @eventId
          AND (@search = ''
               OR runs.nickname LIKE @contains ESCAPE '\\'
+              OR runs.email LIKE @contains ESCAPE '\\'
               OR upper(substr(runs.id, 1, 6)) LIKE upper(@prefix) ESCAPE '\\')
+         AND (@winnersOnly = 0
+              OR (runs.finished_at IS NOT NULL AND (runs.tier IS NOT NULL OR runs.id = @leaderId)))
        ORDER BY runs.started_at DESC
        LIMIT @limit`,
     )
@@ -555,7 +615,9 @@ export function listRuns(db: Db, eventId: number, q: string, limit = 100): Admin
       search,
       contains: `%${escapeLike(search)}%`,
       prefix: `${escapeLike(search)}%`,
-      limit,
+      winnersOnly,
+      leaderId,
+      limit: options.limit ?? 100,
     }) as RunWithClaim[];
   return rows.map(toAdminRun);
 }
@@ -708,6 +770,7 @@ const CSV_COLUMNS: Array<[string, (run: AdminRunDetails) => string | number | nu
   ['run_id', (r) => r.runId],
   ['short_code', (r) => r.shortCode],
   ['nickname', (r) => r.nickname],
+  ['email', (r) => r.email],
   ['started_at', (r) => new Date(r.startedAt).toISOString()],
   ['finished_at', (r) => (r.finishedAt === null ? '' : new Date(r.finishedAt).toISOString())],
   ['preset', (r) => r.preset],
@@ -792,9 +855,47 @@ const adminRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (app, options)
 
   app.get(ADMIN_ROUTES.stats, async () => buildStats(db(), now()));
 
-  app.get<{ Querystring: { q?: string } }>(ADMIN_ROUTES.runs, async (request) => {
-    const q = typeof request.query.q === 'string' ? request.query.q : '';
-    return { runs: listRuns(db(), currentEvent(db(), now()).id, q) };
+  // logLevel 'warn': Fastify logs each request URL at info level, and ?q= may hold an email.
+  app.get<{ Querystring: { q?: string; filter?: string } }>(
+    ADMIN_ROUTES.runs,
+    { logLevel: 'warn' },
+    async (request) => {
+      const q = typeof request.query.q === 'string' ? request.query.q : '';
+      const filter = parseRunsFilter(request.query.filter);
+      return { runs: listRuns(db(), currentEvent(db(), now()).id, { q, filter }) };
+    },
+  );
+
+  app.post(ADMIN_ROUTES.allowReplay, async (request, reply) => {
+    const parsed = parseClientRunIdAndRunId(request.body);
+    if (!parsed.ok) return sendError(reply, 400, 'bad_request', parsed.error);
+    const { clientRunId, runId } = parsed.value;
+    const repeated = storedReply<AllowReplayResponse>(db(), clientRunId, 'allow-replay');
+    if (repeated) return repeated;
+    if (!getRunRow(runId, db())) return sendError(reply, 404, 'not_found', 'Run not found');
+
+    const response: AllowReplayResponse = db().transaction(() => {
+      const result = { runId, released: allowReplay(runId, db()) };
+      storeReply(db(), clientRunId, 'allow-replay', result);
+      return result;
+    })();
+    request.log.info({ runId, released: response.released }, 'allow replay');
+    return response;
+  });
+
+  app.post(ADMIN_ROUTES.deleteEmails, async (request, reply) => {
+    const parsed = parseDeleteEmailsBody(request.body);
+    if (!parsed.ok) return sendError(reply, 400, 'bad_request', parsed.error);
+    const repeated = storedReply<DeleteEmailsResponse>(db(), parsed.value, 'delete-emails');
+    if (repeated) return repeated;
+
+    const response: DeleteEmailsResponse = db().transaction(() => {
+      const result = { cleared: deleteAllEmails(db()) };
+      storeReply(db(), parsed.value, 'delete-emails', result);
+      return result;
+    })();
+    request.log.info({ cleared: response.cleared }, 'all emails deleted');
+    return response;
   });
 
   const hide = (reply: FastifyReply, runId: string | null, hidden: boolean | null) => {
